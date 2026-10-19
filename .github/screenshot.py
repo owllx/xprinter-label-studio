@@ -11,6 +11,7 @@ from ctypes import wintypes
 
 from PIL import ImageGrab
 
+sys.stdout.reconfigure(encoding="utf-8")
 exe, out = sys.argv[1], sys.argv[2]
 wait = float(sys.argv[3]) if len(sys.argv) > 3 else 20
 
