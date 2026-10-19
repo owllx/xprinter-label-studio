@@ -1,11 +1,23 @@
-name: Build Windows exe
+name: Build exe
 
+# Кожен пуш у main збирає XprinterLabelStudio.exe на Windows і публікує його як новий реліз.
+# Пряме посилання на останню збірку:
+#   https://github.com/owllx/xprinter-label-studio/releases/latest/download/XprinterLabelStudio.exe
 on:
   push:
+    branches: [main]
     paths:
       - "label_designer/**"
-      - ".github/workflows/build-exe.yml"
+      - ".github/**"
   workflow_dispatch:
+    inputs:
+      screenshot:
+        description: "Оновити скриншот у README"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -44,7 +56,34 @@ jobs:
         working-directory: label_designer
         run: python -m PyInstaller --noconfirm XprinterLabelStudio.spec
 
+      - name: Screenshot
+        if: inputs.screenshot
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Resolution unchanged" }
+          New-Item -ItemType Directory -Force docs | Out-Null
+          python .github/screenshot.py label_designer/dist/XprinterLabelStudio.exe docs/screenshot.png 25
+
       - uses: actions/upload-artifact@v4
+        if: inputs.screenshot
         with:
-          name: XprinterLabelStudio
-          path: label_designer/dist/XprinterLabelStudio.exe
+          name: screenshot
+          path: docs/screenshot.png
+
+      - name: Commit screenshot
+        if: inputs.screenshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshot.png
+          git diff --cached --quiet; if ($LASTEXITCODE) { git commit -m "Update screenshot"; git push }
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Xprinter Label Studio (збірка ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: label_designer/dist/XprinterLabelStudio.exe
+          body: |
+            Завантажте **XprinterLabelStudio.exe** нижче і запустіть, встановлювати нічого не треба.
