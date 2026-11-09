@@ -6894,9 +6894,49 @@ class LabelDesigner(tk.Tk):
             target.write_bytes(image_bytes)
         return target
 
+    # PowerShell пише у stdout кодуванням консолі (на українській/російській
+    # Windows це OEM cp866), а Python за замовчуванням читає ANSI (cp1251).
+    # Через це назви черг з кирилицею ("Копия 1") перетворювалися на "Љ®Ї®п 1"
+    # і такий принтер уже не знаходився під час друку. Тому примусово
+    # переводимо вивід PowerShell у UTF-8 і самі його декодуємо.
+    _PS_UTF8_PREAMBLE = (
+        "try { [Console]::OutputEncoding = "
+        "New-Object System.Text.UTF8Encoding $false } catch {}\n"
+        "$OutputEncoding = New-Object System.Text.UTF8Encoding $false\n"
+    )
+
     @staticmethod
-    def _run_powershell(script, env=None, timeout=60):
-        return subprocess.run(
+    def _console_encodings():
+        encodings = ["utf-8"]
+        if os.name == "nt":
+            try:
+                encodings.append(f"cp{ctypes.windll.kernel32.GetOEMCP()}")
+                encodings.append(f"cp{ctypes.windll.kernel32.GetACP()}")
+            except Exception:
+                encodings.append("cp866")
+        encodings.append(sys.getfilesystemencoding() or "utf-8")
+        seen = []
+        for encoding in encodings:
+            if encoding and encoding.lower() not in seen:
+                seen.append(encoding.lower())
+        return seen
+
+    @classmethod
+    def _decode_console(cls, data):
+        if data is None:
+            return ""
+        if isinstance(data, str):
+            return data
+        for encoding in cls._console_encodings():
+            try:
+                return data.decode(encoding).lstrip("\ufeff")
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return data.decode("utf-8", "replace").lstrip("\ufeff")
+
+    @classmethod
+    def _run_powershell(cls, script, env=None, timeout=60):
+        completed = subprocess.run(
             [
                 "powershell.exe",
                 "-NoProfile",
@@ -6904,13 +6944,18 @@ class LabelDesigner(tk.Tk):
                 "-ExecutionPolicy",
                 "Bypass",
                 "-Command",
-                script,
+                cls._PS_UTF8_PREAMBLE + script,
             ],
             env=env,
             capture_output=True,
-            text=True,
             timeout=timeout,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return subprocess.CompletedProcess(
+            completed.args,
+            completed.returncode,
+            cls._decode_console(completed.stdout),
+            cls._decode_console(completed.stderr),
         )
 
     @staticmethod
@@ -7042,13 +7087,18 @@ $items = @(
         }
     }
 )
-@($items) | ConvertTo-Json -Compress
+# Віддаємо JSON у base64: так назви черг з кирилицею не залежать
+# від кодової сторінки консолі Windows.
+$json = @($items) | ConvertTo-Json -Compress
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json))
 '''
         try:
             result = self._run_powershell(script, timeout=30)
             if result.returncode != 0:
                 raise RuntimeError(result.stderr.strip() or "Не вдалося прочитати черги")
-            payload = json.loads(result.stdout.strip() or "[]")
+            encoded = "".join(result.stdout.split())
+            raw = base64.b64decode(encoded).decode("utf-8") if encoded else "[]"
+            payload = json.loads(raw or "[]")
             if isinstance(payload, dict):
                 payload = [payload]
             self.printer_infos = {item["name"]: item for item in payload}
@@ -7581,13 +7631,7 @@ try {
     $doc.Dispose()
 }
 '''
-            completed = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-                env=env,
-                capture_output=True,
-                text=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            completed = self._run_powershell(script, env=env, timeout=300)
             if completed.returncode != 0:
                 raise RuntimeError((completed.stderr or completed.stdout or "Невідома помилка").strip())
             message = f"Надруковано копій: {copies}"
