@@ -2273,6 +2273,7 @@ class LabelDesigner(tk.Tk):
         self.presets_path = self.data_dir / "size_presets.json"
         self.custom_presets = []
         self.theme_name = DEFAULT_THEME
+        self.auto_fit_images = True
         last_size = self._load_size_presets()
         COLORS.clear()
         COLORS.update(THEMES[self.theme_name])
@@ -2989,6 +2990,10 @@ class LabelDesigner(tk.Tk):
                     font=(UI_FONT, 9), border_color=border)
         flat_button("SegOn.TButton", (10, 4), accent, c["accent_text"], c["accent_hover"],
                     c["accent_pressed"], font=(UI_FONT, 9, "bold"))
+        flat_button("SegIcon.TButton", (6, 2), soft, c["text"], c["accent_soft"], c["pressed"],
+                    border_color=border)
+        flat_button("SegIconOn.TButton", (6, 2), c["accent_soft"], accent, c["accent_soft"],
+                    c["pressed"], border_color=accent)
         flat_button("AccentSmall.TButton", (12, 5), accent, c["accent_text"], c["accent_hover"],
                     c["accent_pressed"], font=(UI_FONT, 10, "bold"))
         flat_button("Mini.TButton", (7, 1), c["status"], c["text"], c["accent_soft"], c["pressed"],
@@ -3432,6 +3437,8 @@ class LabelDesigner(tk.Tk):
         ("Стрілки", "зсув на 0,1 мм (Shift — 0,5 мм)"),
         ("Коліщатко над фото", "повернути вибране фото на 1° (Shift — 15°)"),
         ("Ctrl+R · Ctrl+Shift+R", "повернути на 90° за / проти годинникової"),
+        ("Ctrl+F · Ctrl+Shift+F", "розтягнути фото на наліпку · на всю площу без пропорцій"),
+        ("Shift+Enter", "новий рядок у тому самому написі"),
         ("Ctrl + коліщатко", "масштаб перегляду"),
         ("Подвійний клік", "текст — редагувати, фото — редактор фото"),
         ("Правий клік", "меню дій для вибраного"),
@@ -3523,6 +3530,11 @@ class LabelDesigner(tk.Tk):
             menu.add_command(label="Розблокувати" if locked else "Заблокувати", command=self._toggle_selected_lock)
             if images:
                 menu.add_separator()
+                menu.add_command(label="Розтягнути на наліпку", accelerator="Ctrl+F",
+                                 command=lambda: self._stretch_selected(exact=False))
+                menu.add_command(label="Заповнити всю площу", accelerator="Ctrl+Shift+F",
+                                 command=lambda: self._stretch_selected(exact=True))
+                menu.add_separator()
                 menu.add_command(label="Повернути ⟳ 90°", accelerator="Ctrl+R",
                                  command=lambda: self._rotate_selected(90))
                 menu.add_command(label="Повернути ⟲ 90°", accelerator="Ctrl+Shift+R",
@@ -3576,6 +3588,7 @@ class LabelDesigner(tk.Tk):
         self.show_grid_var = tk.BooleanVar(value=True)
         self.snap_var = tk.BooleanVar(value=True)
         self.safe_margin_var = tk.BooleanVar(value=True)
+        self.auto_fit_var = tk.BooleanVar(value=getattr(self, "auto_fit_images", True))
         self.zoom_var = tk.StringVar(value="100%")
         self.size_preset_var = tk.StringVar()
         self.size_status_var = tk.StringVar()
@@ -3631,13 +3644,17 @@ class LabelDesigner(tk.Tk):
                           style="Mini.TButton")
         self._tool_button(bottom, "Вписати", self._fit_zoom, "Показати наліпку повністю", style="Mini.TButton")
         self._separator(bottom)
-        for text, variable, command in (
-            ("Сітка", self.show_grid_var, self._render_all),
-            ("Прив’язка", self.snap_var, None),
-            ("Поля", self.safe_margin_var, self._render_all),
+        for text, variable, command, tip in (
+            ("Сітка", self.show_grid_var, self._render_all, "Показувати сітку"),
+            ("Прив’язка", self.snap_var, None, "Притягувати елементи до сітки й країв"),
+            ("Поля", self.safe_margin_var, self._render_all, "Безпечні поля наліпки"),
+            ("Авто-розтяг", self.auto_fit_var, self._toggle_auto_fit,
+             "Нове фото одразу займає всю допустиму площу наліпки"),
         ):
-            ttk.Checkbutton(bottom, text=text, variable=variable, command=command,
-                            style="Status.TCheckbutton").pack(side="left", padx=3)
+            box = ttk.Checkbutton(bottom, text=text, variable=variable, command=command,
+                                  style="Status.TCheckbutton")
+            box.pack(side="left", padx=3)
+            ToolTip(box, tip)
         self._tool_button(bottom, "🔒 Макет", self._toggle_layout_lock,
                           "Заблокувати / розблокувати всі елементи", style="Mini.TButton", padx=(6, 0))
         self.status_conn_label = tk.Label(bottom, text="● Перевірка принтера…", font=(UI_FONT, 9, "bold"))
@@ -3760,24 +3777,48 @@ class LabelDesigner(tk.Tk):
         self.text_frame = ttk.LabelFrame(self.element_panel, text="Текст", padding=8)
         self.text_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         self.text_frame.columnconfigure(0, weight=1)
-        self.text_var = tk.StringVar()
-        ttk.Entry(self.text_frame, textvariable=self.text_var).grid(
-            row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4)
+        # Багаторядкове поле: Shift+Enter — новий рядок у тому самому об'єкті.
+        self.text_edit = tk.Text(
+            self.text_frame, height=3, wrap="none", relief="flat", borderwidth=0,
+            highlightthickness=1, font=(UI_FONT, 10), undo=True, padx=6, pady=4,
         )
+        self._themed(
+            self.text_edit, bg="field", fg="text", insertbackground="text",
+            highlightbackground="border", highlightcolor="accent",
+            selectbackground="accent", selectforeground="accent_text",
+        )
+        self.text_edit.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.text_edit.bind("<KeyRelease>", self._schedule_live_apply)
+        self.text_edit.bind("<<Paste>>", lambda _e: self.after(1, self._schedule_live_apply))
+        ToolTip(self.text_edit, "Enter або Shift+Enter — новий рядок у цьому ж написі")
+        align_row = ttk.Frame(self.text_frame)
+        align_row.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5, 5))
+        ttk.Label(align_row, text="Shift+Enter — 2-й рядок", style="Caption.TLabel").pack(side="left")
+        self.align_var = tk.StringVar(value="left")
+        self.align_buttons = {}
+        for key, icon, tip in (
+            ("right", "align_right", "Рядки по правому краю"),
+            ("center", "align_hcenter", "Рядки по центру"),
+            ("left", "align_left", "Рядки по лівому краю"),
+        ):
+            self.align_buttons[key] = self._icon_button(
+                align_row, icon, lambda k=key: self._set_text_align(k), tip,
+                side="right", style="SegIcon.TButton", size=16,
+            )
         self.font_var = tk.StringVar(value="Tahoma")
         font_combo = ttk.Combobox(
             self.text_frame, textvariable=self.font_var, width=14,
             values=("Tahoma", "Arial", "Segoe UI", "Calibri", "Times New Roman"),
         )
-        font_combo.grid(row=1, column=0, sticky="ew")
+        font_combo.grid(row=2, column=0, sticky="ew")
         self.comboboxes.append(font_combo)
         ToolTip(font_combo, "Шрифт")
         self.size_var = tk.StringVar(value="12")
         size_spin = ttk.Spinbox(self.text_frame, from_=4, to=200, increment=1, textvariable=self.size_var, width=5)
-        size_spin.grid(row=1, column=1, sticky="ew", padx=4)
+        size_spin.grid(row=2, column=1, sticky="ew", padx=4)
         ToolTip(size_spin, "Кегль, pt")
         self.bold_var = tk.BooleanVar()
-        ttk.Checkbutton(self.text_frame, text="Жирний", variable=self.bold_var).grid(row=1, column=2, sticky="w")
+        ttk.Checkbutton(self.text_frame, text="Жирний", variable=self.bold_var).grid(row=2, column=2, sticky="w")
 
         self.image_frame = ttk.LabelFrame(self.element_panel, text="Фото", padding=8)
         self.image_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
@@ -3794,8 +3835,26 @@ class LabelDesigner(tk.Tk):
         ttk.Button(self.image_frame, text="Замінити…", style="Tool.TButton", command=self._replace_image).grid(
             row=1, column=1, sticky="ew", pady=(6, 0), padx=(2, 0)
         )
+        stretch_row = ttk.Frame(self.image_frame)
+        stretch_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        stretch_row.columnconfigure(0, weight=1)
+        stretch_row.columnconfigure(1, weight=1)
+        stretch_button = ttk.Button(
+            stretch_row, text="⤢  Розтягнути", style="AccentSmall.TButton",
+            command=lambda: self._stretch_selected(exact=False),
+        )
+        stretch_button.grid(row=0, column=0, sticky="ew", padx=(0, 2))
+        ToolTip(stretch_button, "Ctrl+F — найбільший розмір, який уміщається\nв допустиму площу наліпки "
+                                "(пропорції збережено)")
+        exact_button = ttk.Button(
+            stretch_row, text="▣  Уся площа", style="Tool.TButton",
+            command=lambda: self._stretch_selected(exact=True),
+        )
+        exact_button.grid(row=0, column=1, sticky="ew", padx=(2, 0))
+        ToolTip(exact_button, "Ctrl+Shift+F — заповнити всю площу повністю\n(пропорції можуть змінитися)")
+
         turn_row = ttk.Frame(self.image_frame)
-        turn_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        turn_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         for column, (text, command, tip) in enumerate((
             ("⟲", lambda: self._rotate_selected(-90), "Повернути проти годинникової (Ctrl+Shift+R)"),
             ("⟳", lambda: self._rotate_selected(90), "Повернути за годинниковою (Ctrl+R)"),
@@ -3808,7 +3867,7 @@ class LabelDesigner(tk.Tk):
             ToolTip(button, tip)
             turn_row.columnconfigure(column, weight=1)
         angle_row = ttk.Frame(self.image_frame)
-        angle_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        angle_row.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         angle_row.columnconfigure(1, weight=1)
         ttk.Label(angle_row, text="Кут, °").grid(row=0, column=0, sticky="w", padx=(0, 6))
         self.rotation_var = tk.StringVar(value="0")
@@ -3819,7 +3878,7 @@ class LabelDesigner(tk.Tk):
         )
         ttk.Label(self.image_frame, text="Будь-який кут — маркер ↻ над фото або коліщатко миші над ним "
                                          "(1°, Shift — 15°)",
-                  style="Hint.TLabel", wraplength=310).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+                  style="Hint.TLabel", wraplength=310).grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         actions = ttk.Frame(self.element_panel)
         actions.grid(row=3, column=0, sticky="ew", pady=(8, 0))
@@ -4029,7 +4088,6 @@ class LabelDesigner(tk.Tk):
         for variable in (
             self.x_var,
             self.y_var,
-            self.text_var,
             self.font_var,
             self.size_var,
             self.bold_var,
@@ -4256,7 +4314,7 @@ class LabelDesigner(tk.Tk):
                     {"a": "<<SelectAll>>", "c": "<<Copy>>", "v": "<<Paste>>", "x": "<<Cut>>"}[letter]
                 )
                 return "break"
-            if letter in ("a", "c", "v", "x", "z", "y"):
+            if letter in ("a", "c", "v", "x", "z", "y", "f"):
                 return None
         try:
             if widget.winfo_toplevel() is not self:
@@ -4278,6 +4336,8 @@ class LabelDesigner(tk.Tk):
             "o": self._load_layout,
             "s": self._save_layout_as if shift else self._save_layout,
             "r": (lambda: self._rotate_selected(-90)) if shift else (lambda: self._rotate_selected(90)),
+            "f": (lambda: self._stretch_selected(exact=True)) if shift
+            else (lambda: self._stretch_selected(exact=False)),
         }
         action = actions.get(letter)
         if action is None:
@@ -4402,6 +4462,7 @@ class LabelDesigner(tk.Tk):
                 "font": "Tahoma",
                 "size": 12.0,
                 "bold": False,
+                "align": "left",
                 "locked": False,
                 "visible": True,
             }
@@ -4712,7 +4773,7 @@ class LabelDesigner(tk.Tk):
         prefix = "👁" if element.get("visible", True) else "×"
         lock = " 🔒" if element.get("locked") else ""
         if element.get("type") == "text":
-            name = element.get("text", "") or "Порожній текст"
+            name = (element.get("text", "") or "Порожній текст").replace("\n", " ⏎ ")
         elif element.get("source_kind") == "qr":
             name = f"QR: {element.get('code_value', '')}"
         elif element.get("source_kind") == "code128":
@@ -4804,6 +4865,7 @@ class LabelDesigner(tk.Tk):
             "font": "Tahoma",
             "size": 12.0,
             "bold": False,
+            "align": "left",
             "locked": False,
             "visible": True,
         }
@@ -4848,10 +4910,15 @@ class LabelDesigner(tk.Tk):
             "visible": True,
         }
         self._record_history()
+        stretched = self.auto_fit_var.get() and not offset_index
+        if stretched:
+            self._fit_element_to_label(element)
         self.elements.append(element)
         self.selected_id = element["id"]
         self._render_all()
         self._load_properties()
+        if stretched:
+            self.status_var.set("Фото розтягнуто на всю наліпку (авто)")
         return True
 
     def _replace_image(self):
@@ -4976,6 +5043,71 @@ class LabelDesigner(tk.Tk):
         )
         self.status_var.set(f"Елемент відцентровано по {directions}")
 
+    # ---- Розтягування фото на всю наліпку -------------------------------------------------
+
+    def _label_fit_area(self):
+        """Допустима площа наліпки, мм: (x, y, ширина, висота).
+
+        Коли увімкнено «Поля», лишаємо безпечний відступ з усіх боків —
+        принтер інколи з'їдає самий край наліпки.
+        """
+        margin = SAFE_MARGIN_MM if self.safe_margin_var.get() else 0.0
+        width = LABEL_WIDTH_MM - 2 * margin
+        height = LABEL_HEIGHT_MM - 2 * margin
+        if width <= 0.5 or height <= 0.5:
+            return 0.0, 0.0, LABEL_WIDTH_MM, LABEL_HEIGHT_MM
+        return margin, margin, width, height
+
+    def _fit_element_to_label(self, element, exact=False):
+        """Розтягнути одне зображення на всю допустиму площу наліпки."""
+        area_x, area_y, area_w, area_h = self._label_fit_area()
+        if exact:
+            element["preserve_aspect"] = False
+            width, height = area_w, area_h
+            x, y = area_x, area_y
+        else:
+            pixels = self._element_pixel_size(element)
+            angle = self._normalize_angle(element.get("rotation", 0))
+            extent_w, extent_h = self._rotated_extent(
+                max(1.0, pixels[0]), max(1.0, pixels[1]), angle
+            )
+            scale = min(area_w / extent_w, area_h / extent_h)
+            width = max(0.5, extent_w * scale)
+            height = max(0.5, extent_h * scale)
+            element["preserve_aspect"] = True
+            x = area_x + (area_w - width) / 2
+            y = area_y + (area_h - height) / 2
+        element["width"] = round(width, 2)
+        element["height"] = round(height, 2)
+        element["x"] = round(x, 2)
+        element["y"] = round(y, 2)
+
+    def _stretch_selected(self, exact=False):
+        """Кнопки «Розтягнути» / «На всю площу» (Ctrl+F, Ctrl+Shift+F)."""
+        images = [
+            element for element in self._selected_elements()
+            if element.get("type") == "image" and not element.get("locked")
+        ]
+        if not images:
+            self.status_var.set("Виберіть фото або картинку, щоб розтягнути її на наліпку")
+            return
+        self._record_history()
+        for element in images:
+            self._fit_element_to_label(element, exact=exact)
+        self._render_all()
+        self._load_properties()
+        how = "на всю площу, без пропорцій" if exact else "зі збереженням пропорцій"
+        count = f" ({len(images)})" if len(images) > 1 else ""
+        self.status_var.set(f"Розтягнуто{count} {how}")
+
+    def _toggle_auto_fit(self):
+        self._save_size_presets()
+        self.status_var.set(
+            "Нові фото розтягуватимуться на всю наліпку"
+            if self.auto_fit_var.get()
+            else "Нові фото додаються у звичайному розмірі"
+        )
+
     def _draw_grid_and_guides(self):
         if self.show_grid_var.get():
             for mm in range(1, int(LABEL_WIDTH_MM)):
@@ -5031,6 +5163,7 @@ class LabelDesigner(tk.Tk):
                         text=element["text"],
                         anchor="nw",
                         fill="black",
+                        justify=element.get("align", "left"),
                         font=(element.get("font", "Tahoma"), -px_height, style),
                         tags=("element", element["id"]),
                     )
@@ -5681,34 +5814,85 @@ class LabelDesigner(tk.Tk):
             return
         px_height = max(7, round(element["size"] * (PX_PER_MM * 25.4) / 72))
         style = "bold" if element.get("bold") else "normal"
-        editor = tk.Entry(
+        text = self._clean_text(element.get("text", ""))
+        editor = tk.Text(
             self.canvas,
             font=(element.get("font", "Tahoma"), -px_height, style),
+            wrap="none",
             relief="solid",
             borderwidth=1,
+            padx=3,
+            pady=1,
+            undo=True,
             highlightthickness=2,
             highlightcolor=COLORS["selection"],
             highlightbackground=COLORS["selection"],
         )
-        editor.insert(0, element.get("text", ""))
+        editor.tag_configure("block", justify=element.get("align", "left"))
+        editor.insert("1.0", text)
+        editor.tag_add("block", "1.0", "end")
         editor.place(
-            x=max(0, bbox[0] - 2),
-            y=max(0, bbox[1] - 2),
-            width=max(70, bbox[2] - bbox[0] + 16),
-            height=max(26, bbox[3] - bbox[1] + 8),
+            x=max(0, bbox[0] - 3),
+            y=max(0, bbox[1] - 3),
+            width=max(70, bbox[2] - bbox[0] + 18),
+            height=max(26, bbox[3] - bbox[1] + 10),
         )
         self.inline_editor = editor
         self.inline_element_id = element["id"]
-        self.inline_original_text = element.get("text", "")
+        self.inline_original_text = text
         editor.focus_set()
         try:
-            editor.icursor(editor.index(f"@{max(0, event.x - bbox[0])}"))
+            editor.mark_set("insert", editor.index(f"@{max(0, event.x - bbox[0])},{max(0, event.y - bbox[1])}"))
         except tk.TclError:
-            editor.icursor(tk.END)
-        editor.bind("<Return>", lambda _event: self._finish_inline_edit(commit=True))
-        editor.bind("<Escape>", lambda _event: self._finish_inline_edit(commit=False))
+            editor.mark_set("insert", "end")
+        # Повертаємо "break", інакше стандартна поведінка tk.Text спрацює вже
+        # після того, як поле знищено.
+        for sequence in ("<Return>", "<KP_Enter>"):
+            editor.bind(sequence, lambda _event: self._close_inline_edit(True))
+        editor.bind("<Shift-Return>", self._inline_newline)
+        editor.bind("<Shift-KP_Enter>", self._inline_newline)
+        editor.bind("<Escape>", lambda _event: self._close_inline_edit(False))
         editor.bind("<FocusOut>", lambda _event: self._finish_inline_edit(commit=True))
-        self.status_var.set("Редагування тексту: Enter — зберегти, Esc — скасувати")
+        editor.bind("<KeyRelease>", self._grow_inline_editor)
+        self.status_var.set(
+            "Редагування тексту: Shift+Enter — новий рядок, Enter — зберегти, Esc — скасувати"
+        )
+
+    def _close_inline_edit(self, commit):
+        self._finish_inline_edit(commit=commit)
+        return "break"
+
+    def _inline_newline(self, _event=None):
+        """Shift+Enter — другий рядок у тому самому написі."""
+        editor = self.inline_editor
+        if not editor:
+            return "break"
+        editor.insert("insert", "\n")
+        editor.tag_add("block", "1.0", "end")
+        self._grow_inline_editor()
+        return "break"
+
+    def _grow_inline_editor(self, _event=None):
+        """Поле росте під кількість рядків, щоб було видно весь текст."""
+        editor = self.inline_editor
+        if not editor:
+            return
+        editor.tag_add("block", "1.0", "end")
+        try:
+            line_height = tkfont.Font(font=editor.cget("font")).metrics("linespace")
+        except tk.TclError:
+            line_height = 16
+        lines = max(1, int(editor.index("end-1c").split(".")[0]))
+        longest = max((len(part) for part in editor.get("1.0", "end-1c").split("\n")), default=1)
+        width = int(editor.place_info().get("width", 70) or 70)
+        try:
+            char_width = tkfont.Font(font=editor.cget("font")).measure("0")
+        except tk.TclError:
+            char_width = 8
+        editor.place_configure(
+            height=max(26, lines * line_height + 10),
+            width=max(width, min(mm_to_px(LABEL_WIDTH_MM), longest * char_width + 24)),
+        )
 
     def _finish_inline_edit(self, commit=True):
         editor = self.inline_editor
@@ -5719,7 +5903,7 @@ class LabelDesigner(tk.Tk):
         self.inline_editor = None
         self.inline_element_id = None
         self.inline_original_text = None
-        value = editor.get()
+        value = self._clean_text(editor.get("1.0", "end-1c"))
         editor.destroy()
         element = self._element(element_id)
         if commit and element and element.get("type") == "text":
@@ -5843,6 +6027,40 @@ class LabelDesigner(tk.Tk):
             self.image_frame.grid()
             self.size_row.grid()
 
+    # ---- Багаторядковий текст ------------------------------------------------------------
+
+    @staticmethod
+    def _clean_text(value):
+        return str(value).replace("\r\n", "\n").replace("\r", "\n")
+
+    def _text_widget_value(self):
+        return self._clean_text(self.text_edit.get("1.0", "end-1c"))
+
+    def _set_text_widget(self, value):
+        value = self._clean_text(value)
+        if self._text_widget_value() == value:
+            return
+        self.text_edit.delete("1.0", "end")
+        self.text_edit.insert("1.0", value)
+
+    def _show_text_align(self, align):
+        align = align if align in ("left", "center", "right") else "left"
+        self.align_var.set(align)
+        for key, button in self.align_buttons.items():
+            button.configure(style="SegIconOn.TButton" if key == align else "SegIcon.TButton")
+
+    def _set_text_align(self, align):
+        element = self._element()
+        self._show_text_align(align)
+        if not element or element.get("type") != "text" or self._multi():
+            return
+        if element.get("align", "left") == align:
+            return
+        self._record_history()
+        element["align"] = align
+        self._render_all()
+        self.status_var.set("Вирівнювання рядків змінено")
+
     def _schedule_live_apply(self, *_args):
         if self.loading_properties:
             return
@@ -5876,7 +6094,8 @@ class LabelDesigner(tk.Tk):
             if element["type"] == "text":
                 lock_suffix = " (заблоковано)" if element.get("locked") else ""
                 self.type_var.set("Текст" + lock_suffix)
-                self.text_var.set(element["text"])
+                self._set_text_widget(element["text"])
+                self._show_text_align(element.get("align", "left"))
                 self.font_var.set(element.get("font", "Tahoma"))
                 self.size_var.set(str(element.get("size", 12)))
                 self.bold_var.set(bool(element.get("bold")))
@@ -5909,7 +6128,8 @@ class LabelDesigner(tk.Tk):
             }
             if element["type"] == "text":
                 values.update({
-                    "text": self.text_var.get(),
+                    "text": self._text_widget_value(),
+                    "align": self.align_var.get(),
                     "font": self.font_var.get().strip() or "Tahoma",
                     "size": float(self.size_var.get().replace(",", ".")),
                     "bold": self.bold_var.get(),
@@ -6456,6 +6676,8 @@ class LabelDesigner(tk.Tk):
                 self.custom_presets.append({"name": name, "width": width, "height": height})
         if data.get("theme") in THEMES:
             self.theme_name = data["theme"]
+        if "auto_fit" in data:
+            self.auto_fit_images = bool(data["auto_fit"])
         recent = data.get("recent") or []
         if isinstance(recent, list):
             self.recent_files = [str(path) for path in recent if isinstance(path, str)][:MAX_RECENT_FILES]
@@ -6472,6 +6694,8 @@ class LabelDesigner(tk.Tk):
             "last": {"width": LABEL_WIDTH_MM, "height": LABEL_HEIGHT_MM},
             "theme": getattr(self, "theme_name", DEFAULT_THEME),
             "recent": getattr(self, "recent_files", []),
+            "auto_fit": bool(self.auto_fit_var.get()) if hasattr(self, "auto_fit_var")
+            else getattr(self, "auto_fit_images", True),
         }
         try:
             self.presets_path.write_text(
@@ -6816,6 +7040,10 @@ class LabelDesigner(tk.Tk):
         for element in elements:
             element.setdefault("locked", False)
             element.setdefault("visible", True)
+            if element["type"] == "text":
+                element["text"] = self._clean_text(element.get("text", ""))
+                if element.get("align") not in ("left", "center", "right"):
+                    element["align"] = "left"
             if element["type"] == "image":
                 element.setdefault("preserve_aspect", False)
                 embedded = element.get("image_data_b64")
@@ -7595,7 +7823,27 @@ $handler = {
             $style = if ([bool]$item.bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
             $font = New-Object System.Drawing.Font([string]$item.font, [single]$item.size, $style, [System.Drawing.GraphicsUnit]::Point)
             try {
-                $e.Graphics.DrawString([string]$item.text, $font, $brush, [single]$item.x, [single]$item.y)
+                # Текст може бути з кількох рядків (Shift+Enter у редакторі).
+                $lines = @(([string]$item.text) -split "`n")
+                $align = [string]$item.align
+                $widths = @()
+                $blockWidth = 0.0
+                foreach ($line in $lines) {
+                    $measured = [double]$e.Graphics.MeasureString($line, $font).Width
+                    $widths += $measured
+                    if ($measured -gt $blockWidth) { $blockWidth = $measured }
+                }
+                $lineHeight = [double]$font.GetHeight($e.Graphics)
+                for ($i = 0; $i -lt $lines.Count; $i++) {
+                    $shift = 0.0
+                    if ($align -eq 'center') { $shift = ($blockWidth - $widths[$i]) / 2 }
+                    elseif ($align -eq 'right') { $shift = $blockWidth - $widths[$i] }
+                    $e.Graphics.DrawString(
+                        $lines[$i], $font, $brush,
+                        [single]([double]$item.x + $shift),
+                        [single]([double]$item.y + $i * $lineHeight)
+                    )
+                }
             } finally { $font.Dispose() }
         } elseif ($item.type -eq 'image') {
             $image = [System.Drawing.Image]::FromFile([string]$item.path)
