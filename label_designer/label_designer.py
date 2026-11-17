@@ -324,6 +324,9 @@ THEMES = {
 DEFAULT_THEME = "light"
 # Колір ліній-підказок вирівнювання під час перетягування (видно на білій наліпці в усіх темах).
 GUIDE_COLOR = "#ff2d95"
+# Напрямні «як у камері»: центральні осі та лінії третин поверх усього макета.
+CAMERA_AXIS_COLOR = "#1d4ed8"
+CAMERA_THIRD_COLOR = "#8aa9f5"
 MAX_RECENT_FILES = 8
 # Поточна палітра; оновлюється на місці при зміні теми.
 COLORS = dict(THEMES[DEFAULT_THEME])
@@ -2274,6 +2277,7 @@ class LabelDesigner(tk.Tk):
         self.custom_presets = []
         self.theme_name = DEFAULT_THEME
         self.auto_fit_images = True
+        self.camera_guides = False
         last_size = self._load_size_presets()
         COLORS.clear()
         COLORS.update(THEMES[self.theme_name])
@@ -3438,6 +3442,7 @@ class LabelDesigner(tk.Tk):
         ("Коліщатко над фото", "повернути вибране фото на 1° (Shift — 15°)"),
         ("Ctrl+R · Ctrl+Shift+R", "повернути на 90° за / проти годинникової"),
         ("Ctrl+F · Ctrl+Shift+F", "розтягнути фото на наліпку · на всю площу без пропорцій"),
+        ("Ctrl+G", "напрямні центру й третин поверх макета (як сітка в камері)"),
         ("Shift+Enter", "новий рядок у тому самому написі"),
         ("Ctrl + коліщатко", "масштаб перегляду"),
         ("Подвійний клік", "текст — редагувати, фото — редактор фото"),
@@ -3546,6 +3551,9 @@ class LabelDesigner(tk.Tk):
             menu.add_command(label="Вставити", accelerator="Ctrl+V", command=self._paste_element)
             menu.add_command(label="Виділити все", accelerator="Ctrl+A", command=self._select_all)
             menu.add_separator()
+            menu.add_checkbutton(label="Напрямні (центр і третини)", accelerator="Ctrl+G",
+                                 variable=self.camera_guides_var, command=self._toggle_camera_guides)
+            menu.add_separator()
             menu.add_command(label="+ Текст", command=self._add_text)
             menu.add_command(label="+ Фото…", command=self._add_image)
             menu.add_command(label="+ QR-код…", command=self._add_qr)
@@ -3589,6 +3597,7 @@ class LabelDesigner(tk.Tk):
         self.snap_var = tk.BooleanVar(value=True)
         self.safe_margin_var = tk.BooleanVar(value=True)
         self.auto_fit_var = tk.BooleanVar(value=getattr(self, "auto_fit_images", True))
+        self.camera_guides_var = tk.BooleanVar(value=getattr(self, "camera_guides", False))
         self.zoom_var = tk.StringVar(value="100%")
         self.size_preset_var = tk.StringVar()
         self.size_status_var = tk.StringVar()
@@ -3648,6 +3657,8 @@ class LabelDesigner(tk.Tk):
             ("Сітка", self.show_grid_var, self._render_all, "Показувати сітку"),
             ("Прив’язка", self.snap_var, None, "Притягувати елементи до сітки й країв"),
             ("Поля", self.safe_margin_var, self._render_all, "Безпечні поля наліпки"),
+            ("Напрямні", self.camera_guides_var, self._toggle_camera_guides,
+             "Ctrl+G — тонкі лінії центру й третин поверх макета,\nяк сітка в камері (не друкуються)"),
             ("Авто-розтяг", self.auto_fit_var, self._toggle_auto_fit,
              "Нове фото одразу займає всю допустиму площу наліпки"),
         ):
@@ -4336,6 +4347,8 @@ class LabelDesigner(tk.Tk):
             "o": self._load_layout,
             "s": self._save_layout_as if shift else self._save_layout,
             "r": (lambda: self._rotate_selected(-90)) if shift else (lambda: self._rotate_selected(90)),
+            "g": lambda: (self.camera_guides_var.set(not self.camera_guides_var.get()),
+                          self._toggle_camera_guides()),
             "f": (lambda: self._stretch_selected(exact=True)) if shift
             else (lambda: self._stretch_selected(exact=False)),
         }
@@ -5145,6 +5158,43 @@ class LabelDesigner(tk.Tk):
                 tags="grid",
             )
 
+    def _draw_camera_guides(self):
+        """Тонкі лінії горизонту й вертикалі поверх усіх елементів — щоб рівняти на око.
+
+        Це лише підказка на екрані: у макет вони не входять і не друкуються.
+        """
+        if not self.camera_guides_var.get():
+            return
+        width = mm_to_px(LABEL_WIDTH_MM)
+        height = mm_to_px(LABEL_HEIGHT_MM)
+        for index in (1, 2):
+            x = round(width * index / 3)
+            y = round(height * index / 3)
+            self.canvas.create_line(x, 0, x, height, fill=CAMERA_THIRD_COLOR, width=1,
+                                    dash=(3, 4), tags="camera")
+            self.canvas.create_line(0, y, width, y, fill=CAMERA_THIRD_COLOR, width=1,
+                                    dash=(3, 4), tags="camera")
+        center_x = round(width / 2)
+        center_y = round(height / 2)
+        self.canvas.create_line(center_x, 0, center_x, height, fill=CAMERA_AXIS_COLOR, width=1,
+                                tags="camera")
+        self.canvas.create_line(0, center_y, width, center_y, fill=CAMERA_AXIS_COLOR, width=1,
+                                tags="camera")
+        tick = max(4, round(PX_PER_MM / 2))
+        self.canvas.create_line(center_x - tick, center_y, center_x + tick, center_y,
+                                fill=CAMERA_AXIS_COLOR, width=3, tags="camera")
+        self.canvas.create_line(center_x, center_y - tick, center_x, center_y + tick,
+                                fill=CAMERA_AXIS_COLOR, width=3, tags="camera")
+
+    def _toggle_camera_guides(self):
+        self._render_all()
+        self._save_size_presets()
+        self.status_var.set(
+            "Напрямні увімкнено: центр і третини наліпки"
+            if self.camera_guides_var.get()
+            else "Напрямні вимкнено"
+        )
+
     def _render_all(self):
         self.canvas.delete("all")
         self.canvas_items.clear()
@@ -5185,6 +5235,7 @@ class LabelDesigner(tk.Tk):
                 self.canvas_items[element["id"]] = item
             except Exception as exc:
                 self.status_var.set(f"Помилка елемента: {exc}")
+        self._draw_camera_guides()
         self._draw_selection()
         self._refresh_layers()
         self._schedule_autosave()
@@ -6678,6 +6729,8 @@ class LabelDesigner(tk.Tk):
             self.theme_name = data["theme"]
         if "auto_fit" in data:
             self.auto_fit_images = bool(data["auto_fit"])
+        if "camera_guides" in data:
+            self.camera_guides = bool(data["camera_guides"])
         recent = data.get("recent") or []
         if isinstance(recent, list):
             self.recent_files = [str(path) for path in recent if isinstance(path, str)][:MAX_RECENT_FILES]
@@ -6696,6 +6749,8 @@ class LabelDesigner(tk.Tk):
             "recent": getattr(self, "recent_files", []),
             "auto_fit": bool(self.auto_fit_var.get()) if hasattr(self, "auto_fit_var")
             else getattr(self, "auto_fit_images", True),
+            "camera_guides": bool(self.camera_guides_var.get()) if hasattr(self, "camera_guides_var")
+            else getattr(self, "camera_guides", False),
         }
         try:
             self.presets_path.write_text(
