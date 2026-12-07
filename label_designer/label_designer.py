@@ -23,7 +23,6 @@ import threading
 import time
 import tkinter as tk
 import uuid
-import webbrowser
 import zlib
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -38,7 +37,7 @@ import qrcode
 from barcode.writer import ImageWriter
 
 from app_update import (
-    APP_BUILD, APP_VERSION, IS_RELEASE_BUILD, LATEST_EXE_URL, RELEASES_PAGE, UpdateError,
+    APP_BUILD, APP_VERSION, LATEST_EXE_URL, UpdateError,
     build_version, cleanup_leftovers, download, fetch_expected_sha256, fetch_latest_build,
     file_sha256, folder_writable, launch_detached, running_exe, swap_exe, update_target,
 )
@@ -3369,7 +3368,6 @@ class LabelDesigner(tk.Tk):
                          command=lambda: self._check_updates(manual=True))
         menu.add_checkbutton(label="Перевіряти оновлення при запуску", variable=self.update_auto_var,
                              command=self._toggle_auto_update)
-        menu.add_command(label="Сторінка релізів у браузері", command=self._open_releases_page)
         return root
 
     THEME_ORDER = ("light", "bubblegum", "mint", None, "purple", "black", "cyber", "synthwave", "acid")
@@ -3510,12 +3508,6 @@ class LabelDesigner(tk.Tk):
 
     # ---- Версія та оновлення з GitHub ---------------------------------------------------
 
-    def _open_releases_page(self):
-        try:
-            webbrowser.open(RELEASES_PAGE)
-        except Exception as exc:  # браузера може не бути — показуємо адресу
-            messagebox.showinfo("Оновлення", f"Відкрийте вручну:\n{RELEASES_PAGE}\n\n({exc})")
-
     def _toggle_auto_update(self):
         self.update_auto_check = bool(self.update_auto_var.get())
         self._save_size_presets()
@@ -3531,7 +3523,7 @@ class LabelDesigner(tk.Tk):
         if self.update_checking or self.update_downloading:
             return
         self.update_checking = True
-        self._refresh_update_widgets("Перевірка оновлень на GitHub…")
+        self._refresh_update_widgets("Перевірка оновлень…")
         if manual:
             self.status_var.set("Перевірка оновлень…")
 
@@ -3563,12 +3555,10 @@ class LabelDesigner(tk.Tk):
             status = f"Не вдалося перевірити оновлення: {error}"
         elif build is not None and build > APP_BUILD:
             self.available_build = build
-            status = f"Доступна версія {build_version(build)}, встановлена {APP_VERSION}."
-            if not IS_RELEASE_BUILD:
-                status += " Автооновлення працює лише для готового exe."
+            status = f"Доступна версія {build_version(build)}"
         else:
             self.available_build = None
-            status = f"У вас найновіша версія ({APP_VERSION})."
+            status = "Це найновіша версія"
         self._refresh_update_widgets(status)
         if manual or self.available_build:
             self.status_var.set(status)
@@ -3599,9 +3589,6 @@ class LabelDesigner(tk.Tk):
         try:
             self.update_check_button.state(["disabled" if busy else "!disabled"])
             self.update_install_button.state(["!disabled" if build and not busy else "disabled"])
-            self.update_install_button.configure(
-                text=f"Оновити до {build_version(build)}" if build else "Оновити"
-            )
             self.update_close_button.configure(
                 text="Скасувати" if self.update_downloading else ("Пізніше" if build else "Закрити")
             )
@@ -3628,8 +3615,7 @@ class LabelDesigner(tk.Tk):
         body = ttk.Frame(window, padding=(18, 14, 18, 14))
         body.pack(fill="both", expand=True)
         ttk.Label(body, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
-        source = "" if IS_RELEASE_BUILD else "  ·  запущено з коду, не з exe"
-        ttk.Label(body, text=f"Встановлена версія {APP_VERSION}{source}", style="Hint.TLabel").pack(
+        ttk.Label(body, text=f"Версія {APP_VERSION}", style="Hint.TLabel").pack(
             anchor="w", pady=(2, 10)
         )
         self.update_status_label = ttk.Label(
@@ -3641,15 +3627,12 @@ class LabelDesigner(tk.Tk):
                         command=self._toggle_auto_update).pack(anchor="w", pady=(12, 0))
         row = ttk.Frame(body)
         row.pack(fill="x", pady=(14, 0))
-        self._tool_button(row, "Сторінка релізів", self._open_releases_page,
-                          "Відкрити GitHub Releases у браузері", padx=0)
-        self.update_close_button = self._tool_button(row, "Закрити", self._update_window_close,
+        self.update_check_button = self._tool_button(row, "Перевірити", lambda: self._check_updates(True),
+                                                     "Перевірити, чи є новіша версія", padx=0)
+        self.update_close_button = self._tool_button(row, "Пізніше", self._update_window_close,
                                                      side="right", padx=0)
         self.update_install_button = self._tool_button(row, "Оновити", self._start_update, side="right",
                                                        style="AccentSmall.TButton", padx=6)
-        self.update_check_button = self._tool_button(row, "Перевірити", lambda: self._check_updates(True),
-                                                     "Запитати GitHub про останню версію", side="right",
-                                                     padx=0)
 
         def closed(_event=None):
             if self.__dict__.get("update_window") is window:
@@ -3704,29 +3687,24 @@ class LabelDesigner(tk.Tk):
             return
         exe = self.app_exe
         if exe is None:
-            if messagebox.askyesno(
+            messagebox.showinfo(
                 "Оновлення",
-                "Програма запущена з коду, а не як XprinterLabelStudio.exe, тому замінити себе не може."
-                "\n\nВідкрити сторінку релізів, щоб завантажити новий exe?",
-            ):
-                self._open_releases_page()
+                "Програма запущена з коду, а не як XprinterLabelStudio.exe, тому замінити себе не може.",
+            )
             return
         if self.printing_active:
             messagebox.showinfo("Оновлення", "Спочатку дочекайтесь завершення друку.")
             return
         if not folder_writable(exe.parent):
-            if messagebox.askyesno(
+            messagebox.showerror(
                 "Оновлення",
                 f"Папку з програмою не можна змінювати:\n{exe.parent}\n\n"
-                "Перенесіть XprinterLabelStudio.exe в іншу папку (наприклад, «Завантаження») "
-                "або завантажте новий файл вручну.\n\nВідкрити сторінку релізів?",
-            ):
-                self._open_releases_page()
+                "Перенесіть XprinterLabelStudio.exe в іншу папку, наприклад у «Завантаження», і спробуйте ще раз.",
+            )
             return
         if not messagebox.askyesno(
             "Оновлення",
-            f"Завантажити версію {build_version(build)} і перезапустити програму?\n\n"
-            f"Файл: {exe.name}\nПапка: {exe.parent}",
+            f"Завантажити версію {build_version(build)} і перезапустити програму?",
         ):
             return
         self._finish_inline_edit(commit=True)
@@ -3739,7 +3717,7 @@ class LabelDesigner(tk.Tk):
         self.update_progress_at = 0.0
         self._show_update_progress(True)
         self._refresh_update_widgets(f"Завантаження версії {build_version(build)}…")
-        self.status_var.set(f"Завантаження версії {build_version(build)}…")
+        self.status_var.set(f"Завантаження версії {build_version(build)}…")  # той самий текст знизу
         threading.Thread(target=self._update_worker, args=(exe,), name="update-download",
                          daemon=True).start()
 
@@ -3780,15 +3758,14 @@ class LabelDesigner(tk.Tk):
         size = f"{done / 1048576:.1f} МБ"
         if total:
             size += f" з {total / 1048576:.1f} МБ"
-        self._refresh_update_widgets(f"Завантаження версії {build_version(self.update_build)}: {size}")
+        self._refresh_update_widgets(f"Завантаження {build_version(self.update_build)}: {size}")
 
     def _update_failed(self, message):
         cancelled = bool(self.update_cancelled)
         self.update_downloading = False
         self._show_update_progress(False)
         cleanup_leftovers(self.app_exe)
-        text = ("Завантаження скасовано." if cancelled
-                else f"Оновлення не встановлено: {message}")
+        text = "Завантаження скасовано" if cancelled else f"Оновлення не встановлено: {message}"
         self._refresh_update_widgets(text)
         self.status_var.set(text)
         if not cancelled:
@@ -3912,7 +3889,7 @@ class LabelDesigner(tk.Tk):
         self.size_status_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Готово")
         self.copies_var = tk.IntVar(value=1)
-        self.update_status_var = tk.StringVar(value=f"Встановлена версія {APP_VERSION}")
+        self.update_status_var = tk.StringVar(value="Оновлення ще не перевірялися")
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
         self._build_header()
 

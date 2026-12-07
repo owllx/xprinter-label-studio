@@ -61,13 +61,13 @@ def _open(url, timeout=HTTP_TIMEOUT, method="GET", follow=True):
 
 
 def _reason(exc):
-    """Коротка причина збою — так, щоб було зрозуміло без англійських трейсбеків."""
+    """Коротка причина збою, зрозуміла користувачеві і без згадок про GitHub."""
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in (401, 403, 404):
-            return f"GitHub не дає доступу до релізів (код {exc.code})"
-        return f"GitHub відповів кодом {exc.code}"
+            return f"оновлення недоступні (код {exc.code})"
+        return f"сервер оновлень відповів кодом {exc.code}"
     if isinstance(exc, urllib.error.URLError):
-        return f"немає зв'язку з GitHub ({exc.reason})"
+        return "немає зв'язку з сервером оновлень"
     return str(exc) or exc.__class__.__name__
 
 
@@ -104,7 +104,7 @@ def fetch_latest_build(timeout=HTTP_TIMEOUT):
                 build = _build_from_url(response.headers.get("Location"))
         if build is not None:
             return build
-        problems.append("відповідь GitHub без номера збірки")
+        problems.append("відповідь без номера версії")
     except urllib.error.HTTPError as exc:
         build = _build_from_url(exc.headers.get("Location")) if exc.headers else None
         if build is not None:
@@ -166,7 +166,7 @@ def download(url, dest, progress=None, cancelled=None, timeout=HTTP_TIMEOUT):
         if total and done != total:
             raise UpdateError("файл завантажено не повністю")
         if not done:
-            raise UpdateError("GitHub віддав порожній файл")
+            raise UpdateError("сервер оновлень віддав порожній файл")
         os.replace(part, dest)
         return dest
     except UpdateError:
