@@ -40,6 +40,7 @@ from barcode.writer import ImageWriter
 from app_update import (
     APP_BUILD, APP_VERSION, LATEST_EXE_URL, UpdateError,
     build_version, cleanup_leftovers, download, fetch_expected_sha256, fetch_latest_build,
+    refresh_shell_icons,
     file_sha256, folder_writable, launch_detached, leftovers, running_exe, swap_exe,
     update_target,
 )
@@ -2235,6 +2236,7 @@ class LabelDesigner(tk.Tk):
         self.update_cancelled = False
         self.update_progress_at = 0.0
         self.update_auto_check = True
+        self.seen_version = ""
         self.update_window = None
         self.update_progress = None
         self.data_dir = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "XprinterLabelDesigner"
@@ -3482,6 +3484,7 @@ class LabelDesigner(tk.Tk):
     def _startup_update_check(self):
         """Прибрати сміття від минулого оновлення і тихо глянути, чи є новіша збірка."""
         self._clean_update_files()
+        self._refresh_icon_cache()
         if self.update_auto_check:
             self._check_updates(manual=False)
 
@@ -3494,6 +3497,18 @@ class LabelDesigner(tk.Tk):
         cleanup_leftovers(self.app_exe)
         if tries > 1 and leftovers(self.app_exe):
             self.after(4000, self._clean_update_files, tries - 1)
+
+    def _refresh_icon_cache(self):
+        """Після зміни версії попросити Провідник перечитати іконки.
+
+        Windows кешує іконку exe, тому ярлик на робочому столі може лишитися
+        зі старим зображенням. Робимо це один раз — коли версія змінилася.
+        """
+        if self.seen_version == APP_VERSION:
+            return
+        self.seen_version = APP_VERSION
+        refresh_shell_icons()
+        self._save_size_presets()
 
     def _check_updates(self, manual=True):
         """Запитати GitHub про останню збірку. Мережа — у потоці, UI — через after()."""
@@ -7154,6 +7169,8 @@ class LabelDesigner(tk.Tk):
                 self.custom_presets.append({"name": name, "width": width, "height": height})
         if data.get("theme") in THEMES:
             self.theme_name = data["theme"]
+        if isinstance(data.get("version"), str):
+            self.seen_version = data["version"]
         if isinstance(data.get("update_check"), bool):
             self.update_auto_check = data["update_check"]
         for key, attribute in (("history_on", "history_enabled"),
@@ -7185,6 +7202,7 @@ class LabelDesigner(tk.Tk):
             "last": {"width": LABEL_WIDTH_MM, "height": LABEL_HEIGHT_MM},
             "theme": getattr(self, "theme_name", DEFAULT_THEME),
             "recent": getattr(self, "recent_files", []),
+            "version": APP_VERSION,
             "update_check": bool(getattr(self, "update_auto_check", True)),
             "history_on": bool(getattr(self, "history_enabled", True)),
             "history_limit": int(getattr(self, "history_limit", PRINT_HISTORY_DEFAULT)),
