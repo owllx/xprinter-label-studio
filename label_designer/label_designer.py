@@ -3450,6 +3450,7 @@ class LabelDesigner(tk.Tk):
         ("Ctrl+R · Ctrl+Shift+R", "повернути на 90° за / проти годинникової"),
         ("Ctrl + коліщатко", "масштаб перегляду"),
         ("Подвійний клік", "текст — редагувати, фото — редактор фото"),
+        ("Shift+Enter", "новий рядок усередині того самого тексту"),
         ("Правий клік", "меню дій для вибраного"),
         ("Ctrl+T · Ctrl+W · Ctrl+Tab", "нова · закрити · наступна вкладка"),
         ("Ctrl+O · Ctrl+S · Ctrl+P", "відкрити · зберегти · друк"),
@@ -4636,9 +4637,18 @@ class LabelDesigner(tk.Tk):
         self.text_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         self.text_frame.columnconfigure(0, weight=1)
         self.text_var = tk.StringVar()
-        ttk.Entry(self.text_frame, textvariable=self.text_var).grid(
-            row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4)
+        self.text_box = tk.Text(
+            self.text_frame, height=3, wrap="word", relief="solid", borderwidth=1,
+            highlightthickness=1, font=(UI_FONT, 9), undo=True,
         )
+        self._themed(self.text_box, bg="field", fg="text",
+                     insertbackground="text", highlightbackground="border",
+                     highlightcolor="accent", selectbackground="accent_soft")
+        self.text_box.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+        self.text_box.bind("<KeyRelease>", self._text_box_edited)
+        self.text_box.bind("<<Paste>>", lambda _e: self.after_idle(self._text_box_edited))
+        self.text_box.bind("<<Cut>>", lambda _e: self.after_idle(self._text_box_edited))
+        ToolTip(self.text_box, "Enter — новий рядок. Текст лишається одним елементом.")
         self.font_var = tk.StringVar(value="Tahoma")
         font_combo = ttk.Combobox(
             self.text_frame, textvariable=self.font_var, width=14,
@@ -5697,7 +5707,10 @@ class LabelDesigner(tk.Tk):
         prefix = "👁" if element.get("visible", True) else "×"
         lock = " 🔒" if element.get("locked") else ""
         if element.get("type") == "text":
-            name = element.get("text", "") or "Порожній текст"
+            # У списку шарів кожен елемент — один рядок, тож перенос показуємо значком.
+            name = " ⏎ ".join(
+                line.strip() for line in str(element.get("text", "")).splitlines()
+            ).strip() or "Порожній текст"
         elif element.get("source_kind") == "qr":
             name = f"QR: {element.get('code_value', '')}"
         elif element.get("source_kind") == "code128":
@@ -6739,16 +6752,21 @@ class LabelDesigner(tk.Tk):
             return
         px_height = max(7, round(element["size"] * (PX_PER_MM * 25.4) / 72))
         style = "bold" if element.get("bold") else "normal"
-        editor = tk.Entry(
+        text = element.get("text", "")
+        editor = tk.Text(
             self.canvas,
             font=(element.get("font", "Tahoma"), -px_height, style),
+            wrap="none",
             relief="solid",
             borderwidth=1,
             highlightthickness=2,
             highlightcolor=COLORS["selection"],
             highlightbackground=COLORS["selection"],
+            undo=True,
+            padx=2,
+            pady=1,
         )
-        editor.insert(0, element.get("text", ""))
+        editor.insert("1.0", text)
         editor.place(
             x=max(0, bbox[0] - 2),
             y=max(0, bbox[1] - 2),
@@ -6757,16 +6775,45 @@ class LabelDesigner(tk.Tk):
         )
         self.inline_editor = editor
         self.inline_element_id = element["id"]
-        self.inline_original_text = element.get("text", "")
+        self.inline_original_text = text
         editor.focus_set()
         try:
-            editor.icursor(editor.index(f"@{max(0, event.x - bbox[0])}"))
+            editor.mark_set("insert", editor.index(f"@{max(0, event.x - bbox[0])},"
+                                                   f"{max(0, event.y - bbox[1])}"))
         except tk.TclError:
-            editor.icursor(tk.END)
-        editor.bind("<Return>", lambda _event: self._finish_inline_edit(commit=True))
+            editor.mark_set("insert", "end-1c")
+
+        def commit(_event=None):
+            self._finish_inline_edit(commit=True)
+            return "break"
+
+        def newline(_event=None):
+            editor.insert("insert", "\n")
+            self._grow_inline_editor()
+            return "break"
+
+        editor.bind("<Return>", commit)
+        editor.bind("<KP_Enter>", commit)
+        editor.bind("<Shift-Return>", newline)
+        editor.bind("<Shift-KP_Enter>", newline)
+        editor.bind("<Control-Return>", newline)
         editor.bind("<Escape>", lambda _event: self._finish_inline_edit(commit=False))
         editor.bind("<FocusOut>", lambda _event: self._finish_inline_edit(commit=True))
-        self.status_var.set("Редагування тексту: Enter — зберегти, Esc — скасувати")
+        editor.bind("<KeyRelease>", lambda _event: self._grow_inline_editor())
+        self._grow_inline_editor()
+        self.status_var.set("Текст: Enter — зберегти, Shift+Enter — новий рядок, Esc — скасувати")
+
+    def _grow_inline_editor(self):
+        """Поле редагування росте вниз, коли рядків більшає."""
+        editor = self.inline_editor
+        if not editor:
+            return
+        try:
+            lines = int(str(editor.index("end-1c")).split(".")[0])
+            line_height = tkfont.Font(font=editor.cget("font")).metrics("linespace")
+        except (tk.TclError, ValueError):
+            return
+        editor.place_configure(height=max(26, lines * line_height + 10))
 
     def _finish_inline_edit(self, commit=True):
         editor = self.inline_editor
@@ -6777,7 +6824,7 @@ class LabelDesigner(tk.Tk):
         self.inline_editor = None
         self.inline_element_id = None
         self.inline_original_text = None
-        value = editor.get()
+        value = editor.get("1.0", "end-1c")
         editor.destroy()
         element = self._element(element_id)
         if commit and element and element.get("type") == "text":
@@ -6935,6 +6982,7 @@ class LabelDesigner(tk.Tk):
                 lock_suffix = " (заблоковано)" if element.get("locked") else ""
                 self.type_var.set("Текст" + lock_suffix)
                 self.text_var.set(element["text"])
+                self._set_text_box(element["text"])
                 self.font_var.set(element.get("font", "Tahoma"))
                 self.size_var.set(str(element.get("size", 12)))
                 self.bold_var.set(bool(element.get("bold")))
@@ -6953,6 +7001,24 @@ class LabelDesigner(tk.Tk):
             self._show_property_frame(element["type"])
         finally:
             self.loading_properties = False
+
+    def _text_box_edited(self, _event=None):
+        """Поле «Текст» змінили — віддати значення далі, разом із переносами рядків."""
+        if self.loading_properties:
+            return
+        value = self.text_box.get("1.0", "end-1c")
+        if value != self.text_var.get():
+            self.text_var.set(value)
+
+    def _set_text_box(self, value):
+        """Показати текст елемента в полі, не чіпаючи курсор зайвий раз."""
+        box = getattr(self, "text_box", None)
+        if box is None:
+            return
+        if box.get("1.0", "end-1c") == value:
+            return
+        box.delete("1.0", "end")
+        box.insert("1.0", value)
 
     def _apply_properties(self, show_error=True):
         self.live_apply_job = None
@@ -8644,7 +8710,13 @@ $handler = {
             $style = if ([bool]$item.bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
             $font = New-Object System.Drawing.Font([string]$item.font, [single]$item.size, $style, [System.Drawing.GraphicsUnit]::Point)
             try {
-                $e.Graphics.DrawString([string]$item.text, $font, $brush, [single]$item.x, [single]$item.y)
+                # Рядки малюємо окремо, щоб перенос у тексті друкувався так само, як на екрані.
+                $lineHeight = $font.GetHeight($e.Graphics)
+                $lines = ([string]$item.text) -split "`r`n|`n|`r"
+                for ($line = 0; $line -lt $lines.Length; $line++) {
+                    $e.Graphics.DrawString($lines[$line], $font, $brush, [single]$item.x,
+                                           [single]([double]$item.y + $line * $lineHeight))
+                }
             } finally { $font.Dispose() }
         } elseif ($item.type -eq 'image') {
             $image = [System.Drawing.Image]::FromFile([string]$item.path)

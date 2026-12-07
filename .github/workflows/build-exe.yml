@@ -110,6 +110,29 @@ jobs:
           assert not attrs(str(spare)) & 0x02, "новий exe не має бути прихованим"
           print("updater OK", au.APP_VERSION)
 
+      - name: Self-test print script
+        working-directory: label_designer
+        run: |
+          $source = Get-Content -Raw -LiteralPath 'label_designer.py' -Encoding UTF8
+          $found = [regex]::Matches($source, "(?s)r'''(.*?)'''")
+          if ($found.Count -lt 2) { throw "PowerShell-скрипти не знайдено в label_designer.py" }
+          $printing = $false
+          foreach ($one in $found) {
+            $script = $one.Groups[1].Value
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$null, [ref]$errors) > $null
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Host $_.Message }
+              throw "Скрипт не парситься PowerShell"
+            }
+            if ($script -match 'PrintDocument') {
+              $printing = $true
+              if ($script -notmatch 'GetHeight') { throw "Втрачено друк багаторядкового тексту" }
+            }
+          }
+          if (-not $printing) { throw "Скрипт друку не знайдено" }
+          Write-Host "print scripts OK: $($found.Count)"
+
       - name: Build exe
         working-directory: label_designer
         run: python -m PyInstaller --noconfirm XprinterLabelStudio.spec
