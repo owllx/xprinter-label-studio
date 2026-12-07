@@ -39,7 +39,8 @@ from barcode.writer import ImageWriter
 from app_update import (
     APP_BUILD, APP_VERSION, LATEST_EXE_URL, UpdateError,
     build_version, cleanup_leftovers, download, fetch_expected_sha256, fetch_latest_build,
-    file_sha256, folder_writable, launch_detached, running_exe, swap_exe, update_target,
+    file_sha256, folder_writable, launch_detached, leftovers, running_exe, swap_exe,
+    update_target,
 )
 
 
@@ -3514,9 +3515,19 @@ class LabelDesigner(tk.Tk):
 
     def _startup_update_check(self):
         """Прибрати сміття від минулого оновлення і тихо глянути, чи є новіша збірка."""
-        cleanup_leftovers(self.app_exe)
+        self._clean_update_files()
         if self.update_auto_check:
             self._check_updates(manual=False)
+
+    def _clean_update_files(self, tries=8):
+        """Стерти службові файли оновлення.
+
+        Щойно закрита стара версія ще кілька секунд тримає свій файл, тому
+        пробуємо кілька разів — щоб поруч із програмою нічого не лишалося.
+        """
+        cleanup_leftovers(self.app_exe)
+        if tries > 1 and leftovers(self.app_exe):
+            self.after(4000, self._clean_update_files, tries - 1)
 
     def _check_updates(self, manual=True):
         """Запитати GitHub про останню збірку. Мережа — у потоці, UI — через after()."""
@@ -3775,7 +3786,7 @@ class LabelDesigner(tk.Tk):
         cancelled = bool(self.update_cancelled)
         self.update_downloading = False
         self._show_update_progress(False)
-        cleanup_leftovers(self.app_exe)
+        self._clean_update_files(tries=1)
         text = "Завантаження скасовано" if cancelled else f"Оновлення не встановлено: {message}"
         self._refresh_update_widgets(text)
         self.status_var.set(text)

@@ -96,6 +96,18 @@ jobs:
           assert exe.read_bytes() == b"new" and backup.read_bytes() == b"old"
           au.cleanup_leftovers(exe)
           assert not backup.exists() and exe.exists()
+          # Службові файли приховані, але сам exe після підміни — ні.
+          import ctypes
+          attrs = ctypes.windll.kernel32.GetFileAttributesW
+          spare = folder / "visible.exe"
+          spare.write_bytes(b"old")
+          fresh = au.update_target(spare)
+          fresh.write_bytes(b"new")
+          au.hide_file(fresh)
+          assert attrs(str(fresh)) & 0x02, "тимчасовий файл мав стати прихованим"
+          hidden_backup = au.swap_exe(spare, fresh)
+          assert attrs(str(hidden_backup)) & 0x02, "резервна копія мала стати прихованою"
+          assert not attrs(str(spare)) & 0x02, "новий exe не має бути прихованим"
           print("updater OK", au.APP_VERSION)
 
       - name: Build exe

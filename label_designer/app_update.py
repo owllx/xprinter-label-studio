@@ -7,6 +7,7 @@ APP_BUILD — номер збірки GitHub Actions, він же тег рел�
 збіркою exe, тому в репозиторії тут лишається 0 — «запущено з коду».
 """
 
+import ctypes
 import hashlib
 import json
 import os
@@ -34,6 +35,8 @@ LATEST_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 HTTP_TIMEOUT = 12
 USER_AGENT = f"XprinterLabelStudio/{APP_VERSION}"
 CHUNK = 1 << 18
+FILE_ATTRIBUTE_HIDDEN = 0x02
+FILE_ATTRIBUTE_NORMAL = 0x80
 
 
 def build_version(build):
@@ -69,6 +72,26 @@ def _reason(exc):
     if isinstance(exc, urllib.error.URLError):
         return "немає зв'язку з сервером оновлень"
     return str(exc) or exc.__class__.__name__
+
+
+def hide_file(path):
+    """Сховати службовий файл, щоб він не муляв очі поруч із програмою (Windows)."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_HIDDEN)
+    except Exception:
+        pass
+
+
+def show_file(path):
+    """Зняти ознаку «прихований»: сам exe має бути видимий після підміни."""
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_NORMAL)
+    except Exception:
+        pass
 
 
 def _remove(path):
@@ -153,6 +176,7 @@ def download(url, dest, progress=None, cancelled=None, timeout=HTTP_TIMEOUT):
             total = int(response.headers.get("Content-Length") or 0)
             done = 0
             with open(part, "wb") as stream:
+                hide_file(part)
                 while True:
                     if cancelled is not None and cancelled():
                         raise UpdateError("завантаження скасовано")
@@ -168,6 +192,7 @@ def download(url, dest, progress=None, cancelled=None, timeout=HTTP_TIMEOUT):
         if not done:
             raise UpdateError("сервер оновлень віддав порожній файл")
         os.replace(part, dest)
+        hide_file(dest)
         return dest
     except UpdateError:
         _remove(part)
@@ -218,23 +243,31 @@ def swap_exe(exe, new_file):
         if backup.exists():
             backup = exe.with_name(f"{exe.name}.{int(time.time())}.old")
     os.replace(exe, backup)
+    hide_file(backup)
     try:
         os.replace(new_file, exe)
     except OSError:
         os.replace(backup, exe)
         raise
+    show_file(exe)
     return backup
 
 
-def cleanup_leftovers(exe):
-    """Прибрати сміття від попереднього оновлення: .old і недокачані .part."""
+def leftovers(exe):
+    """Службові файли від минулого оновлення: .old і недокачані .part."""
     if exe is None:
-        return
+        return []
     exe = Path(exe)
+    found = []
     for pattern in (f"{exe.name}*.old", f"{exe.stem}.update*"):
-        for leftover in exe.parent.glob(pattern):
-            if leftover != exe:
-                _remove(leftover)
+        found.extend(path for path in exe.parent.glob(pattern) if path != exe)
+    return found
+
+
+def cleanup_leftovers(exe):
+    """Спробувати стерти їх. Щойно закрита стара версія ще може тримати свій файл."""
+    for leftover in leftovers(exe):
+        _remove(leftover)
 
 
 def launch_detached(exe):
