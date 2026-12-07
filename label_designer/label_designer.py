@@ -3575,11 +3575,22 @@ class LabelDesigner(tk.Tk):
         if button is not None:
             try:
                 button.configure(
-                    text=f"⬆ {build_version(build)}" if build else f"v{APP_VERSION}",
+                    text=f"⬆ Оновити до {build_version(build)}" if build
+                    else f"Версія {APP_VERSION}",
                     style="AccentSmall.TButton" if build else "Mini.TButton",
                 )
             except tk.TclError:
                 self.version_button = None
+        panel = self.__dict__.get("panel_update_button")
+        if panel is not None:
+            try:
+                panel.configure(
+                    text=f"Оновити до {build_version(build)}" if build else "Перевірити оновлення",
+                    style="AccentSmall.TButton" if build else "Tool.TButton",
+                )
+                panel.state(["disabled" if busy else "!disabled"])
+            except tk.TclError:
+                self.panel_update_button = None
         tip = self.__dict__.get("version_tip")
         if tip is not None:
             tip.text = (f"Доступна версія {build_version(build)} — натисніть, щоб оновити" if build
@@ -3951,7 +3962,8 @@ class LabelDesigner(tk.Tk):
         self._tool_button(bottom, "🔒 Макет", self._toggle_layout_lock,
                           "Заблокувати / розблокувати всі елементи", style="Mini.TButton", padx=(6, 0))
         self.version_button = self._tool_button(
-            bottom, f"v{APP_VERSION}", self._open_update_window, style="Mini.TButton", side="right",
+            bottom, f"Версія {APP_VERSION}", self._open_update_window, style="Mini.TButton",
+            side="right",
             padx=(12, 0),
         )
         self.version_tip = ToolTip(self.version_button, "")
@@ -4234,6 +4246,16 @@ class LabelDesigner(tk.Tk):
             )
 
         # ---- Вкладка «Друк» ----------------------------------------------------------------
+        # Версія і перевірка оновлень — угорі вкладки, щоб було видно без прокрутки.
+        about = ttk.Frame(print_tab)
+        about.pack(fill="x", pady=(0, 8))
+        ttk.Label(about, text=f"Версія {APP_VERSION}", style="Hint.TLabel").pack(side="left")
+        self.panel_update_button = ttk.Button(
+            about, text="Перевірити оновлення", command=self._open_update_window,
+            style="Mini.TButton",
+        )
+        self.panel_update_button.pack(side="right")
+
         printing = ttk.LabelFrame(print_tab, text="Підключення принтера", padding=10)
         printing.pack(fill="x")
 
