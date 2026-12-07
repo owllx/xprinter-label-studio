@@ -2230,6 +2230,9 @@ class LabelDesigner(tk.Tk):
         self.guide_steps = GUIDE_STEPS_DEFAULT
         self.snap_guides = True
         self.show_rulers = False
+        self.auto_fit = False
+        self._auto_fit_size = None
+        self._auto_fit_job = None
         self.warn_outside = True
         self.app_exe = running_exe()
         self.available_build = None
@@ -3316,10 +3319,12 @@ class LabelDesigner(tk.Tk):
         menu.add_checkbutton(label="Лінійки по краях", variable=self.rulers_var,
                              command=self._rulers_changed)
         menu.add_separator()
+        menu.add_checkbutton(label="Авторозмір: вписувати у вікно", variable=self.auto_fit_var,
+                             command=self._auto_fit_changed)
         menu.add_command(label="Вписати наліпку у вікно", command=self._fit_zoom)
         for level in ZOOM_LEVELS:
             menu.add_radiobutton(label=f"Масштаб {level}", value=level, variable=self.zoom_var,
-                                 command=self._set_zoom)
+                                 command=self._zoom_chosen)
         menu.add_separator()
         menu.add_cascade(label="Тема оформлення", menu=self._build_theme_menu(menu))
 
@@ -3341,6 +3346,8 @@ class LabelDesigner(tk.Tk):
                              command=self._snap_guides_changed)
         menu.add_checkbutton(label="Лінійки по краях", variable=self.rulers_var,
                              command=self._rulers_changed)
+        menu.add_checkbutton(label="Авторозмір: вписувати у вікно", variable=self.auto_fit_var,
+                             command=self._auto_fit_changed)
         menu.add_checkbutton(label="Попереджати про вихід за межі", variable=self.warn_outside_var,
                              command=self._warn_outside_changed)
 
@@ -3828,8 +3835,14 @@ class LabelDesigner(tk.Tk):
         window.transient(self)
         window.resizable(False, False)
         window.configure(bg=COLORS["panel"])
-        body = ttk.Frame(window, padding=(18, 14, 18, 14))
-        body.pack(fill="both", expand=True)
+        shell = ttk.Frame(window)
+        shell.pack(fill="both", expand=True)
+        scroller = tk.Canvas(shell, highlightthickness=0, bg=COLORS["panel"])
+        scroll_bar = ttk.Scrollbar(shell, orient="vertical", command=scroller.yview)
+        scroller.configure(yscrollcommand=scroll_bar.set)
+        scroller.pack(side="left", fill="both", expand=True)
+        body = ttk.Frame(scroller, padding=(18, 14, 18, 14))
+        body_window = scroller.create_window(0, 0, window=body, anchor="nw")
 
         guides = ttk.LabelFrame(body, text="Напрямні поверх елементів", padding=10)
         guides.pack(fill="x")
@@ -3852,6 +3865,15 @@ class LabelDesigner(tk.Tk):
 
         canvas_box = ttk.LabelFrame(body, text="Робоча площина", padding=10)
         canvas_box.pack(fill="x", pady=(10, 0))
+        ttk.Checkbutton(canvas_box, text="Авторозмір: вписувати наліпку у вікно",
+                        variable=self.auto_fit_var,
+                        command=self._auto_fit_changed).pack(anchor="w")
+        ttk.Label(canvas_box, text="Наліпка сама займає все вікно і міняє масштаб разом із ним.\n"
+                                   "Пропорції зберігаються — нічого не розтягується, просто\n"
+                                   "стає максимально великим. На друк не впливає зовсім.\n"
+                                   "Щойно задасте масштаб вручну (− + чи меню) — вимкнеться.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+        ttk.Separator(canvas_box, orient="horizontal").pack(fill="x", pady=8)
         ttk.Checkbutton(canvas_box, text="Лінійки по краях", variable=self.rulers_var,
                         command=self._rulers_changed).pack(anchor="w")
         ttk.Label(canvas_box, text="Шкала в міліметрах зверху і зліва від наліпки,\n"
@@ -3893,27 +3915,49 @@ class LabelDesigner(tk.Tk):
         ttk.Button(row, text="Перевірити оновлення", command=self._open_update_window,
                    style="Tool.TButton").pack(side="right")
 
-        ttk.Button(body, text="Закрити", command=window.destroy, style="AccentSmall.TButton").pack(
-            anchor="e", pady=(14, 0)
-        )
+        footer = ttk.Frame(window, padding=(18, 0, 18, 12))
+        footer.pack(fill="x")
+        ttk.Button(footer, text="Закрити", command=window.destroy,
+                   style="AccentSmall.TButton").pack(anchor="e")
 
         def closed(_event=None):
-            if self.__dict__.get("settings_window") is window:
-                self.settings_window = None
+            if self.__dict__.get("settings_window") is not window:
+                return
+            self.settings_window = None
+            for sequence in self.__dict__.pop("settings_wheel", ()) or ():
+                try:
+                    self.unbind_all(sequence)
+                except tk.TclError:
+                    pass
 
         window.bind("<Destroy>", closed, add="+")
         window.bind("<Escape>", lambda _e: window.destroy())
+        # Налаштувань більшає — на невисокому екрані список просто гортається.
+        self.update_idletasks()
+        content_width = body.winfo_reqwidth()
+        content_height = body.winfo_reqheight()
+        screen = window.winfo_screenheight()
+        view_height = min(content_height, max(240, screen - 190))
+        scroller.configure(width=content_width, height=view_height,
+                           scrollregion=(0, 0, content_width, content_height))
+        scroller.itemconfigure(body_window, width=content_width)
+        if content_height > view_height:
+            scroll_bar.pack(side="right", fill="y")
+
+            def wheel(event):
+                step = 1 if getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0 else -1
+                scroller.yview_scroll(step, "units")
+                return "break"
+
+            self.settings_wheel = ("<MouseWheel>", "<Button-4>", "<Button-5>")
+            for sequence in self.settings_wheel:
+                window.bind_all(sequence, wheel, add="+")
         self.update_idletasks()
         width, height = window.winfo_reqwidth(), window.winfo_reqheight()
-        screen = window.winfo_screenheight()
-        if height > screen - 60:
-            # На низькому екрані дозволяємо тягнути вікно за край і гортати.
-            window.resizable(False, True)
-            height = screen - 60
         x = self.winfo_rootx() + (self.winfo_width() - width) // 2
         y = self.winfo_rooty() + (self.winfo_height() - height) // 4
         y = min(max(0, y), max(0, screen - height - 40))
-        window.geometry(f"{width}x{height}+{max(0, x)}+{y}")
+        window.geometry(f"+{max(0, x)}+{y}")
         window.focus_force()
         return "break"
 
@@ -3928,6 +3972,66 @@ class LabelDesigner(tk.Tk):
     def _snap_guides_changed(self):
         self.snap_guides = bool(self.snap_guides_var.get())
         self._save_size_presets()
+
+    def _auto_fit_changed(self):
+        """Перемикач авторозміру — з меню, нижнього рядка або налаштувань."""
+        self.auto_fit = bool(self.auto_fit_var.get())
+        self._auto_fit_size = None
+        self._save_size_presets()
+        if self.auto_fit:
+            self._apply_auto_fit()
+            self.status_var.set("Авторозмір увімкнено: наліпка займає все вікно")
+        else:
+            self.status_var.set("Авторозмір вимкнено: масштаб задаєте ви")
+
+    def _cancel_auto_fit(self):
+        """Користувач сам узявся за масштаб — авторозмір більше не заважає."""
+        if not getattr(self, "auto_fit", False):
+            return
+        self.auto_fit = False
+        self.auto_fit_var.set(False)
+        self._auto_fit_size = None
+        self._save_size_presets()
+
+    def _zoom_chosen(self):
+        """Масштаб вибрали руками в меню."""
+        self._cancel_auto_fit()
+        self._set_zoom()
+
+    def _apply_auto_fit(self):
+        """Підігнати масштаб так, щоб наліпка займала вікно повністю, без спотворення."""
+        self._auto_fit_job = None
+        if not getattr(self, "auto_fit", False):
+            return
+        factor = self._fit_factor()
+        if factor is None:
+            return
+        target = max(20, int(factor * 100))
+        self._auto_fit_size = (self.canvas_view.winfo_width(), self.canvas_view.winfo_height())
+        try:
+            current = int(self.zoom_var.get().rstrip("%"))
+        except ValueError:
+            current = 0
+        if current == target:
+            return
+        self.zoom_var.set(f"{target}%")
+        self._set_zoom()
+        self.status_var.set(f"Авторозмір: {target}%")
+
+    def _schedule_auto_fit(self):
+        """Вікно змінило розмір — перерахувати, але не на кожен піксель перетягування."""
+        if not getattr(self, "auto_fit", False):
+            return
+        size = (self.canvas_view.winfo_width(), self.canvas_view.winfo_height())
+        if size == self._auto_fit_size:
+            return
+        self._auto_fit_size = size
+        if self._auto_fit_job is not None:
+            try:
+                self.after_cancel(self._auto_fit_job)
+            except (tk.TclError, ValueError):
+                pass
+        self._auto_fit_job = self.after(70, self._apply_auto_fit)
 
     def _rulers_changed(self):
         self.show_rulers = bool(self.rulers_var.get())
@@ -4330,6 +4434,7 @@ class LabelDesigner(tk.Tk):
         self.guide_steps_var = tk.IntVar(value=self.guide_steps)
         self.snap_guides_var = tk.BooleanVar(value=self.snap_guides)
         self.rulers_var = tk.BooleanVar(value=self.show_rulers)
+        self.auto_fit_var = tk.BooleanVar(value=self.auto_fit)
         self.warn_outside_var = tk.BooleanVar(value=self.warn_outside)
         self.history_on_var = tk.BooleanVar(value=self.history_enabled)
         self.history_limit_var = tk.IntVar(value=self.history_limit)
@@ -4383,6 +4488,11 @@ class LabelDesigner(tk.Tk):
         self._tool_button(bottom, "+", lambda: self._zoom_step(1), "Збільшити (Ctrl + коліщатко)",
                           style="Mini.TButton")
         self._tool_button(bottom, "Вписати", self._fit_zoom, "Показати наліпку повністю", style="Mini.TButton")
+        auto_fit_box = ttk.Checkbutton(bottom, text="Авто", variable=self.auto_fit_var,
+                                       command=self._auto_fit_changed, style="Status.TCheckbutton")
+        auto_fit_box.pack(side="left", padx=3)
+        ToolTip(auto_fit_box, "Авторозмір: наліпка сама займає все вікно.\n"
+                              "Пропорції зберігаються, на друк не впливає.")
         self._separator(bottom)
         for text, variable, command in (
             ("Сітка", self.show_grid_var, self._render_all),
@@ -5314,6 +5424,7 @@ class LabelDesigner(tk.Tk):
 
     def _center_canvas(self, _event=None):
         """Розмістити наліпку по центру робочої області з легкою тінню та підписом розміру."""
+        self._schedule_auto_fit()
         view_width = max(1, self.canvas_view.winfo_width())
         view_height = max(1, self.canvas_view.winfo_height())
         label_width = round(LABEL_WIDTH_MM * PX_PER_MM) + 2
@@ -5462,6 +5573,7 @@ class LabelDesigner(tk.Tk):
         return self._zoom_step(1 if event.delta > 0 else -1)
 
     def _zoom_step(self, direction):
+        self._cancel_auto_fit()
         try:
             current = int(self.zoom_var.get().rstrip("%"))
         except ValueError:
@@ -5481,9 +5593,10 @@ class LabelDesigner(tk.Tk):
         view_height = self.canvas_view.winfo_height()
         if view_width < 50 or view_height < 50:
             return None
+        extra = (2 * (48 - 32) + self.RULER_SIZE + 4) if getattr(self, "show_rulers", False) else 0
         return max(0.2, min(4.0, min(
-            (view_width - 72) / (LABEL_WIDTH_MM * BASE_PX_PER_MM),
-            (view_height - 96) / (LABEL_HEIGHT_MM * BASE_PX_PER_MM),
+            (view_width - 72 - extra) / (LABEL_WIDTH_MM * BASE_PX_PER_MM),
+            (view_height - 96 - extra) / (LABEL_HEIGHT_MM * BASE_PX_PER_MM),
         )))
 
     def _fit_zoom(self):
@@ -5496,6 +5609,10 @@ class LabelDesigner(tk.Tk):
 
     def _ensure_label_fits(self):
         """Якщо наліпка не вміщується у вікно — автоматично зменшити масштаб."""
+        if getattr(self, "auto_fit", False):
+            self._auto_fit_size = None
+            self._apply_auto_fit()
+            return
         factor = self._fit_factor()
         if factor is None:
             return
@@ -7407,6 +7524,7 @@ class LabelDesigner(tk.Tk):
                                ("guides_h", "guides_horizontal"),
                                ("snap_guides", "snap_guides"),
                                ("rulers", "show_rulers"),
+                               ("auto_fit", "auto_fit"),
                                ("warn_outside", "warn_outside")):
             if isinstance(data.get(key), bool):
                 setattr(self, attribute, data[key])
@@ -7442,6 +7560,7 @@ class LabelDesigner(tk.Tk):
             "guides_h": bool(getattr(self, "guides_horizontal", False)),
             "snap_guides": bool(getattr(self, "snap_guides", True)),
             "rulers": bool(getattr(self, "show_rulers", False)),
+            "auto_fit": bool(getattr(self, "auto_fit", False)),
             "warn_outside": bool(getattr(self, "warn_outside", True)),
             "guide_steps": int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)),
         }
