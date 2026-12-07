@@ -41,7 +41,8 @@ jobs:
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
-          import os, pathlib, re
+          import os, pathlib, re, sys
+          sys.stdout.reconfigure(encoding="utf-8")  # консоль раннера типово cp1252
           build = int(os.environ["BUILD_NUMBER"])
           path = pathlib.Path("app_update.py")
           text = path.read_text(encoding="utf-8")
@@ -78,6 +79,7 @@ jobs:
         run: |
           import os, sys, tempfile
           from pathlib import Path
+          sys.stdout.reconfigure(encoding="utf-8")
           sys.path.insert(0, os.getcwd())
           import app_update as au
           assert au.APP_BUILD == int(os.environ["BUILD_NUMBER"]), au.APP_BUILD
