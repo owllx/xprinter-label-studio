@@ -107,8 +107,8 @@ THEMES = {
         "selection": "#2563eb",
         "tooltip_bg": "#151b28",
         "tooltip_fg": "#ffffff",
-        "logo_gear": "#151b28",
-        "logo_bolt": "#2563eb",
+        "logo_base": "#151b28",
+        "logo_accent": "#2563eb",
     },
     "purple": {
         "title": "Фіолетова",
@@ -138,8 +138,8 @@ THEMES = {
         "selection": "#9333ea",
         "tooltip_bg": "#efe9ff",
         "tooltip_fg": "#1a1430",
-        "logo_gear": "#efe9ff",
-        "logo_bolt": "#c084fc",
+        "logo_base": "#efe9ff",
+        "logo_accent": "#c084fc",
     },
     "black": {
         "title": "Чорна",
@@ -169,8 +169,8 @@ THEMES = {
         "selection": "#0891b2",
         "tooltip_bg": "#e8ecf2",
         "tooltip_fg": "#0f1115",
-        "logo_gear": "#e8ecf2",
-        "logo_bolt": "#22d3ee",
+        "logo_base": "#e8ecf2",
+        "logo_accent": "#22d3ee",
     },
     "cyber": {
         "title": "Кіберпанк",
@@ -200,8 +200,8 @@ THEMES = {
         "selection": "#ff2a6d",
         "tooltip_bg": "#05d9e8",
         "tooltip_fg": "#0c0616",
-        "logo_gear": "#f7f0ff",
-        "logo_bolt": "#05d9e8",
+        "logo_base": "#f7f0ff",
+        "logo_accent": "#05d9e8",
     },
     "synthwave": {
         "title": "Синтвейв",
@@ -231,8 +231,8 @@ THEMES = {
         "selection": "#e040a0",
         "tooltip_bg": "#fede5d",
         "tooltip_fg": "#241734",
-        "logo_gear": "#fdf3ff",
-        "logo_bolt": "#fede5d",
+        "logo_base": "#fdf3ff",
+        "logo_accent": "#fede5d",
     },
     "acid": {
         "title": "Кислота",
@@ -262,8 +262,8 @@ THEMES = {
         "selection": "#7cb300",
         "tooltip_bg": "#c6ff00",
         "tooltip_fg": "#0d0d0d",
-        "logo_gear": "#f2f2f2",
-        "logo_bolt": "#c6ff00",
+        "logo_base": "#f2f2f2",
+        "logo_accent": "#c6ff00",
     },
     "bubblegum": {
         "title": "Бабл-гам",
@@ -293,8 +293,8 @@ THEMES = {
         "selection": "#ff3d9a",
         "tooltip_bg": "#2b1020",
         "tooltip_fg": "#ffffff",
-        "logo_gear": "#2b1020",
-        "logo_bolt": "#ff3d9a",
+        "logo_base": "#2b1020",
+        "logo_accent": "#ff3d9a",
     },
     "mint": {
         "title": "М’ята",
@@ -324,8 +324,8 @@ THEMES = {
         "selection": "#00a372",
         "tooltip_bg": "#0f2a22",
         "tooltip_fg": "#ffffff",
-        "logo_gear": "#0f2a22",
-        "logo_bolt": "#00b37e",
+        "logo_base": "#0f2a22",
+        "logo_accent": "#00b37e",
     },
 }
 DEFAULT_THEME = "light"
@@ -351,102 +351,41 @@ CTRL_KEY_CYRILLIC = {
     "Cyrillic_em": "v", "Cyrillic_che": "x", "Cyrillic_en": "y", "Cyrillic_ya": "z",
     "Cyrillic_ie": "t", "Cyrillic_tse": "w", "Cyrillic_ze": "p",
 }
-# Логотип: дві маски (шестерня і блискавка), щоб фарбувати їх під тему.
-LOGO_GEAR_MASK = (
-    "iVBORw0KGgoAAAANSUhEUgAAAKAAAACgCAAAAACupDjxAAAM1UlEQVR42u1ca5CU1Zl+3nO+uTTMOENgRm4D4SIoBFEQXVm1"
-    "NAF0gzHl1iYbL8ledC1XcTcmIRvKJFsWG6ti1BgrViVruTEom8u6WpEUqbiJhgSybFAEJAiiw3B1howwBmamu8/l2R99me6G"
-    "6enu6e8bqzLvn6npb+Y7Tz/v9bznAozKqIzKqIzKqIzKSIoM//8FAgEIEATfPwBFCbw/y6ckOdIAlYhLgWgYG5swrqFOaPtO"
-    "dZ/q600AALT4KoGsBKBSjgBa58ybN6utpSFWk3ngE309xzr2/n5vRwKAhucIAFTKAph22RVL5ozPAiMAiGReZjp2btmyKwFo"
-    "+mgBiqIHFl173aIGANZRaQ14lX5MgCREA8D+X23cdDJij9cA5q75nSeZjCdJkjx14CA988XbeNyRPPLk1aIiY1CUQ83Kv1tR"
-    "DyalFsDpt994fd/BzhMTdzQUvIYCwFlVg1WPaxcde8337CJpLcn+//36DdMyqL5Hk0eg5eY7//sISa6Hiki7Gmhe3UE66+l7"
-    "Xrh9durTQCsVyBLr8hXcfyFwzvJHtm0YoyQSeEqh9q520jiShl8EIIHODK7wC9o8Au9HnapOoiqZvpWvkmmeDO9W9Srv8Y3M"
-    "odBxd0wJRAcR4ROFac9k4ZGG/4wg7w+k7g2bMMYYY5331n8YOsLYooHbuugGKDL8p3yACHBvroL/var4gqGe20mPfhJO5wam"
-    "wgTm8JSn1MaaJ5w76dzWY2uUjy40K6zoYL6Tnslg7j+MX3xBRJ6R8k98yRcEORq36gyAEgRBEARaVd9zi6lYuzHf+TSd+Fyf"
-    "dT4Yc8Zf0mb1L/DRucekzUxaMifKWUduWxpZfhiC2/P30hh2fmEnfcoKnSNfvF6A9we+i4/SGL46F03fIg3pDfnL5SnTfD/g"
-    "u+Q4jeVPmlADXLeX3pB7PpWuuUZeNC4+TmP4pIKGaDQ/TvY/0PB+gQeNuUdpDL+JVMGpgeufX4KqpojhmLLCxH20hg9CSzZi"
-    "I/tLlWJs5W8TFdtMY/hoLiStquobajgcaqxn0vI/qktZAb5l2+dXajEBVtMYbgzCK4eVLH2XrzdVphSNj1hruatZQot3Ig1d"
-    "7OePKqJQSetBWn/w/DCrTiVP0BjeXckYGs/SWr44ZKU4PArHvkbj+haUn5U0/paGdPxMqHW7wodOO8OtNeX6oZKpf3COdL5z"
-    "ooSZcwPcQWu4plwaNH6YKlAN14c79QnwEyZd79zylKxxbab4s7whXCVLW7cz3FDWIKJqd2amuM53NIVaWGncSWt5fTkINf5x"
-    "oHo2fEKFSaFovZVJ7qorPR+INB3ybmCC+1qdhFk9a1mSdJa3lU6hxuqBKZy3ycvCdpPPWuf8W2NLpUGk6UgugQ+Fje9Wek/L"
-    "O0rNCQHuGbBA5w80hdo7C7Ai4Tzp/O7a0igUqXsjl8BPh0qgxqKe1GiOf1naSHldNMutOkwCFWYeSqvL8helhTOFjTka5kfD"
-    "rWam7coO5s3CUsZSmBv33jnnvPfWb1HhZuKbBuKF4TdKARjgKzSZ9QRfql1UXG7FBuzdsX1sCfMT0TtouX/73vaj3T2J7bWh"
-    "xmho3JtrT38xNB0alzjv+2aiLnbO+ImzW0Nv7E08mV3/Mf6JoQEG+FfG+T8RrmsMrK44dgyu4wwgJ9dCsEGUiIhEsLwh/5kd"
-    "W3H6JUMxozCjlz55QWQMCurf4sDCwf2DpjuV+XH5GCO/f1MYEUDq+MZsL1ZwNVxxgMSVcPiN01EBBPCzrN0pXNhKKQrQqyXQ"
-    "2BJhA81j6x/EWus8Ib554WDGpdJmOmkOahKvRtcAB9XJrSoIUkt+HosHc+MgbQRzG53uOIgINUz8w4emTP9g25SW8QJcVHzo"
-    "APcwzudHpPtcM/42Gu6QQSjMQLoAwJ6IAYoOAq3suy8lNdpainqxw2wI9kbMHZ21zot0d4kfN3UQdlKLVwymQKMjShPMcedT"
-    "R+FkavE42NwCnexSIwEQCkfg0VbMBgVjG4ET7V6NhJcIjoFoK85gfS3Y9LXZ1osegZWuLgimD2JfaYB1ChL74o7vL6Vj9Cx2"
-    "QzCpOMCUL4/9zJaf3xj4iDkkTkFQXwJATccVz72yInIOewHUDFGwpiOnuOTCZZEnlCQEehAGC+tETf/HEQiFGLLkz/lEj0Cg"
-    "waA54izarIscX12RzblnmQqMjRScEnEAYHH26cZZADZFlpJF0zmg5XJwKIAuOyUQjI8MIC3GXHjV1UsmQKOnuIrjpjYLsTUi"
-    "gMKJK69ZOgOpHZuHB/HjIBXL+/prswy2xvojmX1qu+o+AFaUgDhYvKLuOZGhTfy5k6PZfUXMdAmPIFWeHCkWZij976QBeq/q"
-    "G6MKz7N0TbZxcLhoLlaZatopveWKneIjMcEPzMioiipxuKjlB/gqDekcO++OKhErXOp9tr91cExRGyT2QAClvrfkca+jArgo"
-    "qyni7b6ijqkw39D5bcsR6kJ7vhNjXbZDaPit4gMLYgdouBy1kVVagrr92f6b5d8MBjCtYtW/Cw5Xau+jA7hgZqYypnbbB2sL"
-    "Zd18C4ArnYsKHxSWKZc1wQNvDpG+NC73jn+cHF0xLcHr3mZNcN2gXfRMfxC7DinbeJVEV+3zecnsZxb8csjkpfF9Hw97I0WB"
-    "Ed5mUmslnr3Th1RdgL+m4fHxEW6C1rjuXab28L48tGkJJnTT8lMSWRwEAizcT0da3ltC+FX4gY/zp5FOOQNM3kzn2T+rhGE1"
-    "Pkbr+86LFKFG7A0m/cZSBhWMaWeCDyBCHUOp2Se95U0lDRpgLZM82iwCQJTWkTD4EBM81FiSayrM6vWGd6EuiKoFp6TlOJMl"
-    "a01hPRN+Xw0AjJl17a3hryhq3EfjT88o0e41LrXO8cvLPv/dlw/0M+RtHwBExr/jk3yy5HEUNgzsCjD2WGvIiU9jLY2Pzyt5"
-    "GI3LnaN3xljnabk+XI9WMu2kS/KpMhSl8Wzu2RHeEipCjadpXO95ZehJyfx+lz1J6lzPnOqHbZUJERpXO2f4cFmWrvFIDoWO"
-    "26p+9lEB0FoA0fU7afyxCWWNIOoDh33uEbqnq1zdaFz20RgArWuwlras3YPpF9yUewrM8KtV9WSNee/yre9+fByApUlr+HLZ"
-    "/VyN53KU7C3/vIrRUGPqWzQk3/nhTfP20Lre+WUbuZKpxweU7Pyb46q3BUmjdScNnXEkE/SWn6vg22t8ckDJlndVj0CN1m3p"
-    "V3tr6S1frGjhLcB3MgidP9RYNQIDtL2WY9/e+a62iqKYqNjvsnsP/6VqoVphwZu5/ueNr3SLosLs43Qkve+cUC0CVWaGNBAg"
-    "7qv4y2ssM86Tlv9WLQvUuNLnHuNmks8M490BbqfxnsebqhUFFeb2OZ/L36/qh5OkAnyZxrueG6uWiwWbcjRsuHvC8F4d4CGa"
-    "JL9ZNR8JsCY3er09fZjGIxqPkftihT6iKt0yoLA4q2LLA3OGbdyi8Oh7iwvVkDpHWVHwQu0eZu5BeHtOFZxPBB8sLGUCXPSb"
-    "NS05NV1ZfvztzFmfXTOqExzkTHzLusljD87L1HRFLCQofBzoq1zqootNrdUKXiqPUNG4OU5ryfiGmycUsQ0d6NT3yycQKxOe"
-    "zvGZWBizRQVofJZ0qYPa7Fx/y1n2MkkQpL5U41Vr82YLSiP2NeO9Jb8SyglvhaAOX2faD721JNvPOWu1raZcs/q5w+T2xmyQ"
-    "lwBYsYPeG3Z9HGH0AxSm/3b7s8xJBd7YxOwCKgQtqx97Yfd7JOkT/K/04VrRwHnrUvfUvDgzlHmiyOx9JG3ezUGeSwtsKcCd"
-    "qSLNWEcmuRZBaovGpAfeozOGfV+ScJoVSjYxbiwLruX5RAEbCs+auM3Q7A1vQa0Cpt7fRRpDvnwxQmpViCx4IX0bTm66L+jb"
-    "Cpo6c69n8q7vz4CFj3WTJkkeuwuh9nr+amcBRMOH8wFqrMgrqOjYfsdGk4LX/9hkhNnpUYL6VfvTFzJlVPzjoFbl5OoADxXc"
-    "W+JJMpkkk08vQNitMg00rtpD+gyNlpvTIS51UUoQBK/lM0h6Ezdk31OLgPB7oqKB+ptf8qSzjqRnz8M3L27N4WVm0uf7uTUk"
-    "Dz14foX1Rca0yyhwHHDprTdMB7xPK/dE59F3uk709CaosOLvc+598YQGEpvWbzhZjRvgSmZRgMYb1x0lSWviycI71VLea1Mh"
-    "qW/TFy7AsNgrk8G0uzig+bLlV8xvAADvPCipGxxFgZCUr7L9/1769X5AyXCv+CvfdkXBAZi28JKL5k5pOPO56Wrf/cr2fXFA"
-    "qrE+XpFziRILADXntk1rm9wyriFWo2ASp3u6O48ePnTsNABoqc7qvVQeGgdFIBq+ardgDis8iYik7kQkIMj8NiL72UdlVEZl"
-    "VEZlVEblT1T+HwfSvL+armHtAAAAAElFTkSuQmCC"
+# Логотип: дві маски (наліпка і відігнутий кут), щоб фарбувати їх під тему.
+LOGO_LABEL_MASK = (
+    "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"
+    "AAAASUVORK5CYII="
 )
-LOGO_BOLT_MASK = (
-    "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"
+LOGO_FOLD_MASK = (
+    "iVBORw0KGgoAAAANSUhEUgAAAKAAAACgCAAAAACupDjxAAABa0lEQVR42u3ZQU7DMBCF4YlliW64B9fgCFwHJCqx6LJ0i8TBOAgL"
+    "ROKYhVtUCZmMi+IZof9bR8nre/EmFQEAAAAAAAAAAAAAAAAAAAAAAAAAAPg3hlXvHoL+2pRp8Ed/893tqOxwvt6/hbnzj4/yktUO"
+    "V6FykzW9T5PmATltHnZDNggYouYBOW22uzhVbmF/DHKK26eYxG3Aki9XX2QX/U31t8T1vvYNLvVn3eBif9YBfz8f5hMv72vboGJf"
+    "0wZV/Rk2qOvPMKDifFhOrNzXrEHtvlYN6vuzabChP5uA2vNhNHHLvhYNNu1r0GBjf90bbO2ve8Cm89F/4uZ9OzfYvm/fBi/pr2eD"
+    "F/XXM2D7+VhdlOc8Hj9ezWN+tP9KUA9Y8g1uA7rs7yygz/7OAjrNdwrodN/vgF73PQX0218J+Om3vxLww3E+ibJPfvctAfO93/5E"
+    "orweHPcnMsiNhEFccx7Pw99EAAAAAPAXXxaCBl1NzkjhAAAAAElFTkSuQmCC"
 )
 
 
@@ -454,10 +393,10 @@ def _logo_mask(data):
     return Image.open(io.BytesIO(base64.b64decode("".join(data)))).convert("L")
 
 
-def render_logo(size, gear_color, bolt_color, background=None):
+def render_logo(size, base_color, accent_color, background=None):
     """Логотип заданого розміру у кольорах теми (RGBA)."""
     logo = Image.new("RGBA", (size, size), background or (0, 0, 0, 0))
-    for data, color in ((LOGO_GEAR_MASK, gear_color), (LOGO_BOLT_MASK, bolt_color)):
+    for data, color in ((LOGO_LABEL_MASK, base_color), (LOGO_FOLD_MASK, accent_color)):
         mask = _logo_mask(data).resize((size, size), Image.Resampling.LANCZOS)
         layer = Image.new("RGBA", (size, size), color)
         layer.putalpha(mask)
@@ -3118,7 +3057,7 @@ class LabelDesigner(tk.Tk):
         return line
 
     def _logo_photo(self, size):
-        return ImageTk.PhotoImage(render_logo(size, COLORS["logo_gear"], COLORS["logo_bolt"]))
+        return ImageTk.PhotoImage(render_logo(size, COLORS["logo_base"], COLORS["logo_accent"]))
 
     def _refresh_logos(self):
         self.logo_photos = {}
