@@ -37,6 +37,8 @@ USER_AGENT = f"XprinterLabelStudio/{APP_VERSION}"
 CHUNK = 1 << 18
 FILE_ATTRIBUTE_HIDDEN = 0x02
 FILE_ATTRIBUTE_NORMAL = 0x80
+SHCNE_ASSOCCHANGED = 0x08000000
+SHCNF_IDLIST = 0x0000
 
 
 def build_version(build):
@@ -90,6 +92,20 @@ def show_file(path):
         return
     try:
         ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_NORMAL)
+    except Exception:
+        pass
+
+
+def refresh_shell_icons():
+    """Скинути кеш іконок Провідника.
+
+    Після підміни exe ярлик на робочому столі показує стару іконку, доки
+    оболонка не перечитає файл. Цей сигнал змушує її зробити це одразу.
+    """
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shell32.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None)
     except Exception:
         pass
 
@@ -250,6 +266,7 @@ def swap_exe(exe, new_file):
         os.replace(backup, exe)
         raise
     show_file(exe)
+    refresh_shell_icons()
     return backup
 
 

@@ -31,7 +31,8 @@ from tkinter import font as tkfont
 if os.name == "nt":
     import winreg
 
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageMath, ImageOps, ImageTk
+from PIL import (Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageMath,
+                 ImageOps, ImageTk)
 import barcode
 import qrcode
 from barcode.writer import ImageWriter
@@ -58,6 +59,11 @@ DRAG_THRESHOLD_PX = 5
 STATUS_REFRESH_MS = 4000
 SAFE_MARGIN_MM = 1.5
 MAX_HISTORY = 100
+# Напрямні поверх елементів: яскравий колір, помітний і на чорному тексті, і на білому фоні.
+GUIDE_COLOR = "#ff2d95"
+GUIDE_STEPS_DEFAULT = 2
+PRINT_HISTORY_DEFAULT = 10
+PRINT_HISTORY_MAX = 50
 IMAGE_FILETYPES = "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"
 # Межі розміру наліпки: XP-420B друкує смугу шириною до 108 мм.
 MIN_LABEL_MM = 5.0
@@ -2212,6 +2218,15 @@ class LabelDesigner(tk.Tk):
         self.drag_history_recorded = False
         self.layer_ids = []
         self.generated_images = []
+        self.print_history = []
+        self.history_enabled = True
+        self.history_limit = PRINT_HISTORY_DEFAULT
+        self.pending_history = None
+        self.history_photo = None
+        self.settings_window = None
+        self.guides_vertical = False
+        self.guides_horizontal = False
+        self.guide_steps = GUIDE_STEPS_DEFAULT
         self.app_exe = running_exe()
         self.available_build = None
         self.update_build = APP_BUILD
@@ -2230,6 +2245,7 @@ class LabelDesigner(tk.Tk):
         self.custom_presets = []
         self.theme_name = DEFAULT_THEME
         last_size = self._load_size_presets()
+        self.print_history = self._load_history()[:self.history_limit]
         COLORS.clear()
         COLORS.update(THEMES[self.theme_name])
 
@@ -2612,6 +2628,8 @@ class LabelDesigner(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Друк", f"Не вдалося підготувати вкладки:\n{exc}")
             return
+        self._stage_history(copies=copies, labels=len(layouts) * copies,
+                            note=f"вкладок: {len(documents)}")
         self.print_button.configure(state="disabled")
         self.printing_active = True
         self.status_var.set(f"Друк вкладок: 0 із {len(layouts) * copies}")
@@ -2938,6 +2956,8 @@ class LabelDesigner(tk.Tk):
 
         flat_button("TButton", (10, 5), soft, c["text"], c["accent_soft"], c["pressed"], border_color=border)
         flat_button("Tool.TButton", (8, 5), soft, c["text"], c["accent_soft"], c["pressed"])
+        flat_button("Header.TButton", (9, 5), c["header"], c["text"], c["accent_soft"],
+                    c["pressed"], border_color=c["header"])
         flat_button(
             "Accent.TButton", (14, 10), accent, c["accent_text"], c["accent_hover"],
             c["accent_pressed"], font=(UI_FONT, 11, "bold"),
@@ -3298,6 +3318,13 @@ class LabelDesigner(tk.Tk):
         menu.add_command(label="Друкувати поточну вкладку", accelerator="Ctrl+P", command=self._print_layout)
         menu.add_command(label="Друк кількох вкладок…", command=self._print_tabs_dialog)
         menu.add_command(label="Серійний друк із CSV…", command=self._batch_print_csv)
+
+        menu = cascade("Налаштування")
+        menu.add_command(label="Налаштування програми…", command=self._open_settings)
+        menu.add_checkbutton(label="Вертикальні напрямні", variable=self.guides_v_var,
+                             command=self._guides_changed)
+        menu.add_checkbutton(label="Горизонтальні напрямні", variable=self.guides_h_var,
+                             command=self._guides_changed)
 
         menu = cascade("Довідка")
         menu.add_command(label="Гарячі клавіші та підказки", accelerator="F1", command=self._show_shortcuts)
@@ -3751,6 +3778,367 @@ class LabelDesigner(tk.Tk):
             )
         self._shutdown()
 
+    # ---- Налаштування, напрямні та історія друку ----------------------------------------
+
+    def _open_settings(self, _event=None):
+        """Одне вікно з усіма перемикачами програми."""
+        window = self.__dict__.get("settings_window")
+        if window is not None:
+            try:
+                window.deiconify()
+                window.lift()
+                window.focus_force()
+                return "break"
+            except tk.TclError:
+                self.settings_window = None
+        window = tk.Toplevel(self)
+        self.settings_window = window
+        window.title("Налаштування")
+        window.transient(self)
+        window.resizable(False, False)
+        window.configure(bg=COLORS["panel"])
+        body = ttk.Frame(window, padding=(18, 14, 18, 14))
+        body.pack(fill="both", expand=True)
+
+        guides = ttk.LabelFrame(body, text="Напрямні поверх елементів", padding=10)
+        guides.pack(fill="x")
+        ttk.Checkbutton(guides, text="Вертикальні лінії", variable=self.guides_v_var,
+                        command=self._guides_changed).pack(anchor="w")
+        ttk.Checkbutton(guides, text="Горизонтальні лінії", variable=self.guides_h_var,
+                        command=self._guides_changed).pack(anchor="w")
+        steps = ttk.Frame(guides)
+        steps.pack(fill="x", pady=(6, 0))
+        ttk.Label(steps, text="Ділити наліпку на").pack(side="left")
+        ttk.Spinbox(steps, from_=2, to=10, width=4, textvariable=self.guide_steps_var,
+                    command=self._guides_changed).pack(side="left", padx=6)
+        ttk.Label(steps, text="частин").pack(side="left")
+        ttk.Label(guides, text="2 — лінія по центру, 3 — на третинах. Лінії видно поверх тексту\n"
+                               "і фото, але вони не друкуються.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+
+        history = ttk.LabelFrame(body, text="Історія друку", padding=10)
+        history.pack(fill="x", pady=(10, 0))
+        ttk.Checkbutton(history, text="Зберігати історію друку", variable=self.history_on_var,
+                        command=self._history_settings_changed).pack(anchor="w")
+        limit_row = ttk.Frame(history)
+        limit_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(limit_row, text="Скільки друків зберігати").pack(side="left")
+        ttk.Spinbox(limit_row, from_=1, to=PRINT_HISTORY_MAX, width=4,
+                    textvariable=self.history_limit_var,
+                    command=self._history_settings_changed).pack(side="left", padx=6)
+        ttk.Label(history, text="Один друк — один запис, скільки б копій чи рядків CSV\n"
+                               "не пішло на принтер за раз. Записи на вкладці «Історія».",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+        ttk.Button(history, text="Очистити історію", command=self._clear_history,
+                   style="Tool.TButton").pack(anchor="w", pady=(8, 0))
+
+        updates = ttk.LabelFrame(body, text="Оновлення", padding=10)
+        updates.pack(fill="x", pady=(10, 0))
+        ttk.Checkbutton(updates, text="Перевіряти оновлення при запуску", variable=self.update_auto_var,
+                        command=self._toggle_auto_update).pack(anchor="w")
+        row = ttk.Frame(updates)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text=f"Версія {APP_VERSION}", style="Hint.TLabel").pack(side="left")
+        ttk.Button(row, text="Перевірити оновлення", command=self._open_update_window,
+                   style="Tool.TButton").pack(side="right")
+
+        ttk.Button(body, text="Закрити", command=window.destroy, style="AccentSmall.TButton").pack(
+            anchor="e", pady=(14, 0)
+        )
+
+        def closed(_event=None):
+            if self.__dict__.get("settings_window") is window:
+                self.settings_window = None
+
+        window.bind("<Destroy>", closed, add="+")
+        window.bind("<Escape>", lambda _e: window.destroy())
+        self.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - window.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - window.winfo_reqheight()) // 4
+        window.geometry(f"+{max(0, x)}+{max(0, y)}")
+        window.focus_force()
+        return "break"
+
+    @staticmethod
+    def _int_var(variable, default, low, high):
+        """Значення поля-лічильника; порожнє чи криве — беремо попереднє."""
+        try:
+            return max(low, min(high, int(variable.get())))
+        except (tk.TclError, ValueError):
+            return default
+
+    def _guides_changed(self):
+        self.guides_vertical = bool(self.guides_v_var.get())
+        self.guides_horizontal = bool(self.guides_h_var.get())
+        self.guide_steps = self._int_var(self.guide_steps_var, self.guide_steps, 2, 10)
+        self._save_size_presets()
+        self._render_all()
+
+    def _draw_overlay_guides(self):
+        """Напрямні поверх елементів: видно середину наліпки крізь текст і фото."""
+        if not (self.guides_vertical or self.guides_horizontal):
+            return
+        steps = max(2, int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)))
+        width, height = mm_to_px(LABEL_WIDTH_MM), mm_to_px(LABEL_HEIGHT_MM)
+        for index in range(1, steps):
+            if self.guides_vertical:
+                x = width * index / steps
+                self.canvas.create_line(x, 0, x, height, fill=GUIDE_COLOR, dash=(6, 4), width=1,
+                                        tags="overlay_guide")
+            if self.guides_horizontal:
+                y = height * index / steps
+                self.canvas.create_line(0, y, width, y, fill=GUIDE_COLOR, dash=(6, 4), width=1,
+                                        tags="overlay_guide")
+
+    # ---- Історія друку ------------------------------------------------------------------
+
+    def _history_dir(self):
+        folder = self.data_dir / "print_history"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def _load_history(self):
+        try:
+            data = json.loads((self._history_dir() / "index.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [item for item in data if isinstance(item, dict) and item.get("id")]
+
+    def _save_history_index(self):
+        try:
+            (self._history_dir() / "index.json").write_text(
+                json.dumps(self.print_history, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError as exc:
+            self.status_var.set(f"Не вдалося зберегти історію: {exc}")
+
+    def _history_settings_changed(self):
+        self.history_enabled = bool(self.history_on_var.get())
+        self.history_limit = self._int_var(self.history_limit_var, self.history_limit, 1,
+                                           PRINT_HISTORY_MAX)
+        self._trim_history()
+        self._save_size_presets()
+        self._save_history_index()
+        self._refresh_history()
+
+    def _trim_history(self):
+        """Залишити тільки останні записи, зайві файли — прибрати."""
+        extra = self.print_history[self.history_limit:]
+        self.print_history = self.print_history[:self.history_limit]
+        folder = self._history_dir()
+        for item in extra:
+            for suffix in (".json", ".png"):
+                try:
+                    (folder / f"{item['id']}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    def _thumb_font(self, family, px, bold=False):
+        """Шрифт для мініатюри. Назва родини → файл; не знайшли — беремо типовий."""
+        plain = str(family or "").replace(" ", "").lower()
+        names = []
+        if plain:
+            names += [f"{plain}bd.ttf", f"{plain}-bold.ttf"] if bold else []
+            names += [f"{plain}.ttf"]
+        names += ["tahomabd.ttf" if bold else "tahoma.ttf", "arial.ttf", "DejaVuSans.ttf"]
+        for name in names:
+            try:
+                return ImageFont.truetype(name, max(5, int(px)))
+            except OSError:
+                continue
+        return ImageFont.load_default()
+
+    def _layout_thumbnail(self, layout, width_px=300):
+        """Маленьке зображення макета для списку історії."""
+        width_mm = float(layout.get("label_width_mm") or LABEL_WIDTH_MM)
+        height_mm = float(layout.get("label_height_mm") or LABEL_HEIGHT_MM)
+        scale = width_px / max(1.0, width_mm)
+        size = (max(1, round(width_mm * scale)), max(1, round(height_mm * scale)))
+        image = Image.new("RGB", size, "white")
+        draw = ImageDraw.Draw(image)
+        for element in layout.get("elements", []):
+            if not element.get("visible", True):
+                continue
+            x, y = float(element.get("x", 0)) * scale, float(element.get("y", 0)) * scale
+            try:
+                if element.get("type") == "text":
+                    px = float(element.get("size", 10)) * scale * 25.4 / 72
+                    font = self._thumb_font(element.get("font"), px, element.get("bold"))
+                    draw.text((x, y), str(element.get("text", "")), fill="black", font=font)
+                else:
+                    box = (max(1, round(float(element.get("width", 1)) * scale)),
+                           max(1, round(float(element.get("height", 1)) * scale)))
+                    bitmap = self._display_bitmap(element, box)
+                    image.paste(bitmap.convert("RGB"), (round(x), round(y)), bitmap)
+            except Exception:
+                continue
+        return ImageOps.expand(image, border=1, fill="#c9d2dc")
+
+    def _stage_history(self, copies, labels, note=""):
+        """Запам'ятати, що саме пішло на принтер. Запишемо, якщо друк вдасться."""
+        self.pending_history = None
+        if not self.history_enabled:
+            return
+        try:
+            payload = self._layout_data(embed_images=True)
+            thumbnail = self._layout_thumbnail(self._layout_data())
+        except Exception:
+            return
+        self.pending_history = {
+            "title": self._doc_title(self.doc) if self.doc else APP_NAME,
+            "copies": int(copies), "labels": int(labels), "note": note,
+            "payload": payload, "thumbnail": thumbnail,
+        }
+
+    def _commit_history(self):
+        staged, self.pending_history = self.pending_history, None
+        if not staged or not self.history_enabled:
+            return
+        folder = self._history_dir()
+        entry_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+        try:
+            (folder / f"{entry_id}.json").write_text(
+                json.dumps(staged["payload"], ensure_ascii=False), encoding="utf-8"
+            )
+            staged["thumbnail"].save(folder / f"{entry_id}.png", "PNG")
+        except (OSError, ValueError) as exc:
+            self.status_var.set(f"Не вдалося зберегти в історію: {exc}")
+            return
+        payload = staged["payload"]
+        self.print_history.insert(0, {
+            "id": entry_id,
+            "time": time.strftime("%d.%m %H:%M"),
+            "title": staged["title"],
+            "width": payload.get("label_width_mm"),
+            "height": payload.get("label_height_mm"),
+            "copies": staged["copies"],
+            "labels": staged["labels"],
+            "note": staged["note"],
+        })
+        self._trim_history()
+        self._save_history_index()
+        self._refresh_history()
+
+    def _history_line(self, item):
+        size = size_text(item.get("width") or 0, item.get("height") or 0)
+        parts = [item.get("time", ""), item.get("title", ""), size]
+        labels = int(item.get("labels") or 0)
+        if labels > 1:
+            parts.append(f"{labels} шт")
+        if item.get("note"):
+            parts.append(str(item["note"]))
+        return "  ·  ".join(part for part in parts if part)
+
+    def _build_history_tab(self, tab):
+        self.history_hint = ttk.Label(tab, style="Hint.TLabel", wraplength=310, justify="left")
+        self.history_hint.pack(anchor="w", pady=(0, 6))
+        self.history_list = tk.Listbox(
+            tab, height=8, exportselection=False, relief="flat", borderwidth=0,
+            highlightthickness=1, activestyle="none", font=(UI_FONT, 10),
+        )
+        self._themed(
+            self.history_list, bg="field", fg="text", highlightbackground="border",
+            highlightcolor="accent", selectbackground="accent", selectforeground="accent_text",
+        )
+        self.history_list.pack(fill="x")
+        self.history_list.bind("<<ListboxSelect>>", self._history_selected)
+        self.history_list.bind("<Double-Button-1>", lambda _event: self._history_open())
+        self.history_preview = ttk.Label(tab, anchor="center")
+        self.history_preview.pack(fill="x", pady=(10, 0))
+        buttons = ttk.Frame(tab)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Відкрити у вкладці", command=self._history_open,
+                   style="Tool.TButton").pack(side="left", fill="x", expand=True, padx=1)
+        ttk.Button(buttons, text="Очистити", command=self._clear_history,
+                   style="Tool.TButton").pack(side="left", fill="x", expand=True, padx=1)
+        self._refresh_history()
+
+    def _refresh_history(self):
+        listbox = self.__dict__.get("history_list")
+        if listbox is None:
+            return
+        try:
+            listbox.delete(0, tk.END)
+            for item in self.print_history:
+                listbox.insert(tk.END, self._history_line(item))
+            if self.history_enabled:
+                hint = (f"Останні {self.history_limit} друків. Подвійний клік — відкрити наліпку "
+                        "в новій вкладці.")
+                if not self.print_history:
+                    hint = "Поки порожньо: сюди потрапить кожен друк."
+            else:
+                hint = "Історію вимкнено в налаштуваннях (кнопка ⚙ у шапці)."
+            self.history_hint.configure(text=hint)
+            self._history_selected()
+        except tk.TclError:
+            pass
+
+    def _history_item(self):
+        listbox = self.__dict__.get("history_list")
+        if listbox is None:
+            return None
+        selection = listbox.curselection()
+        if not selection or selection[0] >= len(self.print_history):
+            return None
+        return self.print_history[selection[0]]
+
+    def _history_selected(self, _event=None):
+        item = self._history_item()
+        preview = self.__dict__.get("history_preview")
+        if preview is None:
+            return
+        photo = None
+        if item is not None:
+            try:
+                with Image.open(self._history_dir() / f"{item['id']}.png") as image:
+                    image.load()
+                image.thumbnail((300, 190), Image.Resampling.LANCZOS)
+                photo = ImageTk.PhotoImage(image)
+            except Exception:
+                photo = None
+        self.history_photo = photo
+        try:
+            preview.configure(image=photo or "", text="" if photo else "Виберіть запис, щоб побачити наліпку")
+        except tk.TclError:
+            pass
+
+    def _history_open(self):
+        item = self._history_item()
+        if item is None:
+            messagebox.showinfo("Історія друку", "Спочатку виберіть запис у списку.")
+            return
+        try:
+            data = json.loads((self._history_dir() / f"{item['id']}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Історія друку", f"Не вдалося відкрити запис:\n{exc}")
+            return
+        self._new_tab()
+        try:
+            self._load_layout_payload(data)
+        except Exception as exc:
+            messagebox.showerror("Історія друку", f"Не вдалося відкрити запис:\n{exc}")
+            return
+        self._mark_dirty()
+        self.status_var.set(f"Відкрито з історії: {item.get('title', '')}")
+
+    def _clear_history(self):
+        if self.print_history and not messagebox.askyesno(
+            "Історія друку", f"Видалити всі записи ({len(self.print_history)})?"
+        ):
+            return
+        folder = self._history_dir()
+        for item in self.print_history:
+            for suffix in (".json", ".png"):
+                try:
+                    (folder / f"{item['id']}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    pass
+        self.print_history = []
+        self._save_history_index()
+        self._refresh_history()
+
     # ---- Контекстне меню полотна --------------------------------------------------------
     def _canvas_context_menu(self, event):
         self.canvas.focus_set()
@@ -3824,6 +4212,10 @@ class LabelDesigner(tk.Tk):
         menu_button.pack(side="right", padx=(6, 0), pady=(0, 4))
         menu_button.configure(menu=self._build_menu(menu_button))
         ToolTip(menu_button, "Меню: файл, правка, фото, вигляд, друк")
+        settings_button = ttk.Button(header, text="⚙", style="Header.TButton",
+                                     command=self._open_settings)
+        settings_button.pack(side="right", padx=(6, 2), pady=(0, 4))
+        ToolTip(settings_button, "Налаштування програми")
         self.theme_menu_button = ttk.Menubutton(
             header, style="Header.TMenubutton", width=0, image=self._theme_swatch(self.theme_name, (34, 20)),
             text="Тема", compound="left",
@@ -3851,6 +4243,11 @@ class LabelDesigner(tk.Tk):
         self.status_var = tk.StringVar(value="Готово")
         self.copies_var = tk.IntVar(value=1)
         self.update_status_var = tk.StringVar(value="Оновлення ще не перевірялися")
+        self.guides_v_var = tk.BooleanVar(value=self.guides_vertical)
+        self.guides_h_var = tk.BooleanVar(value=self.guides_horizontal)
+        self.guide_steps_var = tk.IntVar(value=self.guide_steps)
+        self.history_on_var = tk.BooleanVar(value=self.history_enabled)
+        self.history_limit_var = tk.IntVar(value=self.history_limit)
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
         self._build_header()
 
@@ -3981,10 +4378,13 @@ class LabelDesigner(tk.Tk):
         self.photo_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
         layers_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
         print_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
+        history_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
         notebook.add(props_tab, text="Властивості")
         notebook.add(self.photo_tab, text="Фото")
         notebook.add(layers_tab, text="Шари")
         notebook.add(print_tab, text="Друк")
+        notebook.add(history_tab, text="Історія")
+        self._build_history_tab(history_tab)
         self._build_photo_tab(self.photo_tab)
         notebook.bind("<<NotebookTabChanged>>", lambda _e: self._load_photo_controls())
 
@@ -5349,6 +5749,7 @@ class LabelDesigner(tk.Tk):
                 self.canvas_items[element["id"]] = item
             except Exception as exc:
                 self.status_var.set(f"Помилка елемента: {exc}")
+        self._draw_overlay_guides()
         self._draw_selection()
         self._refresh_layers()
         self._schedule_autosave()
@@ -6755,6 +7156,19 @@ class LabelDesigner(tk.Tk):
             self.theme_name = data["theme"]
         if isinstance(data.get("update_check"), bool):
             self.update_auto_check = data["update_check"]
+        for key, attribute in (("history_on", "history_enabled"),
+                               ("guides_v", "guides_vertical"),
+                               ("guides_h", "guides_horizontal")):
+            if isinstance(data.get(key), bool):
+                setattr(self, attribute, data[key])
+        try:
+            self.history_limit = max(1, min(PRINT_HISTORY_MAX, int(data["history_limit"])))
+        except (KeyError, TypeError, ValueError):
+            pass
+        try:
+            self.guide_steps = max(2, min(10, int(data["guide_steps"])))
+        except (KeyError, TypeError, ValueError):
+            pass
         recent = data.get("recent") or []
         if isinstance(recent, list):
             self.recent_files = [str(path) for path in recent if isinstance(path, str)][:MAX_RECENT_FILES]
@@ -6772,6 +7186,11 @@ class LabelDesigner(tk.Tk):
             "theme": getattr(self, "theme_name", DEFAULT_THEME),
             "recent": getattr(self, "recent_files", []),
             "update_check": bool(getattr(self, "update_auto_check", True)),
+            "history_on": bool(getattr(self, "history_enabled", True)),
+            "history_limit": int(getattr(self, "history_limit", PRINT_HISTORY_DEFAULT)),
+            "guides_v": bool(getattr(self, "guides_vertical", False)),
+            "guides_h": bool(getattr(self, "guides_horizontal", False)),
+            "guide_steps": int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)),
         }
         try:
             self.presets_path.write_text(
@@ -7693,6 +8112,7 @@ if ($queue) {{
             f"Знайдено рядків: {len(layouts)}. Буде надруковано етикеток: {total}. Продовжити?",
         ):
             return
+        self._stage_history(copies=copies, labels=total, note=f"CSV, рядків: {len(layouts)}")
         self.print_button.configure(state="disabled")
         self.printing_active = True
         self.status_var.set(f"Серійний друк: 0 із {total}")
@@ -7779,6 +8199,7 @@ if ($queue) {{
             messagebox.showerror("Друк", f"Не вдалося підготувати зображення:\n{exc}")
             return
 
+        self._stage_history(copies=copies, labels=copies)
         self.print_button.configure(state="disabled")
         self.printing_active = True
         self.status_var.set("Надсилання на принтер…")
@@ -7908,6 +8329,10 @@ try {
 
     def _print_done(self, success, message):
         self.printing_active = False
+        if success:
+            self._commit_history()
+        else:
+            self.pending_history = None
         self.print_button.configure(state="normal" if self.connection_ok else "disabled")
         self.status_var.set(message)
         if success:
