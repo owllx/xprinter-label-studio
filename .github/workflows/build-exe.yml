@@ -1,6 +1,8 @@
 name: Build exe
 
 # Кожен пуш у main збирає XprinterLabelStudio.exe на Windows і публікує його як новий реліз.
+# Номер збірки (github.run_number) стає версією 1.0.N і тегом build-N — саме за ним
+# програма сама бачить, що вийшла новіша версія (label_designer/app_update.py).
 # Пряме посилання на останню збірку:
 #   https://github.com/owllx/xprinter-label-studio/releases/latest/download/XprinterLabelStudio.exe
 on:
@@ -32,6 +34,22 @@ jobs:
       - name: Install dependencies
         run: python -m pip install pyinstaller pillow qrcode python-barcode
 
+      # Версія програми = номер збірки. У репозиторії APP_BUILD = 0 («запущено з коду»).
+      - name: Версія 1.0.${{ github.run_number }}
+        working-directory: label_designer
+        shell: python
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          import os, pathlib, re
+          build = int(os.environ["BUILD_NUMBER"])
+          path = pathlib.Path("app_update.py")
+          text = path.read_text(encoding="utf-8")
+          text, count = re.subn(r"(?m)^APP_BUILD = \d+$", f"APP_BUILD = {build}", text, count=1)
+          assert count == 1, "APP_BUILD не знайдено в app_update.py"
+          path.write_text(text, encoding="utf-8")
+          print(f"Версія цієї збірки: 1.0.{build}")
+
       - name: Self-test photo engine
         working-directory: label_designer
         shell: python
@@ -52,9 +70,43 @@ jobs:
           assert "numpy" not in sys.modules and "cv2" not in sys.modules
           print("photo engine OK (Pillow only)")
 
+      - name: Self-test updater
+        working-directory: label_designer
+        shell: python
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          import os, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          import app_update as au
+          assert au.APP_BUILD == int(os.environ["BUILD_NUMBER"]), au.APP_BUILD
+          assert au.APP_VERSION == f"1.0.{au.APP_BUILD}" and au.IS_RELEASE_BUILD
+          assert au._tag_build("build-7") == 7, "тег релізу"
+          assert au._build_from_url("/o/r/releases/tag/build-9") == 9, "адреса релізу"
+          # Підміна запущеного exe тримається на тому, що Windows дозволяє перейменування.
+          folder = Path(tempfile.mkdtemp())
+          exe = folder / "app.exe"
+          exe.write_bytes(b"old")
+          new = au.update_target(exe)
+          new.write_bytes(b"new")
+          backup = au.swap_exe(exe, new)
+          assert exe.read_bytes() == b"new" and backup.read_bytes() == b"old"
+          au.cleanup_leftovers(exe)
+          assert not backup.exists() and exe.exists()
+          print("updater OK", au.APP_VERSION)
+
       - name: Build exe
         working-directory: label_designer
         run: python -m PyInstaller --noconfirm XprinterLabelStudio.spec
+
+      - name: Checksum
+        working-directory: label_designer/dist
+        run: |
+          $name = "XprinterLabelStudio.exe"
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -FilePath "$name.sha256" -Encoding ascii -NoNewline
+          Write-Host "sha256 $hash"
 
       - name: Screenshot
         if: inputs.screenshot
@@ -69,6 +121,13 @@ jobs:
           name: screenshot
           path: docs/screenshot.png
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XprinterLabelStudio-1.0.${{ github.run_number }}
+          path: |
+            label_designer/dist/XprinterLabelStudio.exe
+            label_designer/dist/XprinterLabelStudio.exe.sha256
+
       - name: Commit screenshot
         if: inputs.screenshot
         run: |
@@ -78,12 +137,21 @@ jobs:
           git diff --cached --quiet; if ($LASTEXITCODE) { git commit -m "Update screenshot"; git push }
 
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Xprinter Label Studio (збірка ${{ github.run_number }})
+          name: Xprinter Label Studio 1.0.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           make_latest: true
-          files: label_designer/dist/XprinterLabelStudio.exe
+          files: |
+            label_designer/dist/XprinterLabelStudio.exe
+            label_designer/dist/XprinterLabelStudio.exe.sha256
           body: |
-            Завантажте **XprinterLabelStudio.exe** нижче і запустіть, встановлювати нічого не треба.
+            Версія **1.0.${{ github.run_number }}**.
+
+            Якщо програма вже стоїть на комп'ютері — вона сама запропонує оновитись.
+            Перевірити вручну: кнопка версії внизу праворуч або ☰ → Довідка.
+
+            Якщо ще ні — завантажте **XprinterLabelStudio.exe** нижче і запустіть,
+            встановлювати нічого не треба.
