@@ -2228,6 +2228,9 @@ class LabelDesigner(tk.Tk):
         self.guides_vertical = False
         self.guides_horizontal = False
         self.guide_steps = GUIDE_STEPS_DEFAULT
+        self.snap_guides = True
+        self.show_rulers = False
+        self.warn_outside = True
         self.app_exe = running_exe()
         self.available_build = None
         self.update_build = APP_BUILD
@@ -2619,6 +2622,7 @@ class LabelDesigner(tk.Tk):
             messagebox.showwarning("Друк", "Спочатку дочекайтеся зеленого індикатора підключення принтера.")
             return
         layouts = []
+        overflow = []
         try:
             for doc in documents:
                 layout = self._layout_data(doc=doc)
@@ -2626,9 +2630,13 @@ class LabelDesigner(tk.Tk):
                     if (element.get("visible", True) and element["type"] == "image"
                             and not os.path.isfile(element["path"])):
                         raise FileNotFoundError(f"«{self._doc_title(doc)}»: не знайдено {element['path']}")
+                if self._outside_elements(layout["elements"]):
+                    overflow.append(self._doc_title(doc))
                 layouts.append(self._print_ready_layout(layout))
         except Exception as exc:
             messagebox.showerror("Друк", f"Не вдалося підготувати вкладки:\n{exc}")
+            return
+        if not self._confirm_outside(overflow, lead="Елементи виходять за межі наліпки у вкладках:"):
             return
         self._stage_history(copies=copies, labels=len(layouts) * copies,
                             note=f"вкладок: {len(documents)}")
@@ -3305,6 +3313,8 @@ class LabelDesigner(tk.Tk):
         menu.add_checkbutton(label="Сітка", variable=self.show_grid_var, command=self._render_all)
         menu.add_checkbutton(label="Прив’язка", variable=self.snap_var)
         menu.add_checkbutton(label="Безпечні поля", variable=self.safe_margin_var, command=self._render_all)
+        menu.add_checkbutton(label="Лінійки по краях", variable=self.rulers_var,
+                             command=self._rulers_changed)
         menu.add_separator()
         menu.add_command(label="Вписати наліпку у вікно", command=self._fit_zoom)
         for level in ZOOM_LEVELS:
@@ -3327,6 +3337,12 @@ class LabelDesigner(tk.Tk):
                              command=self._guides_changed)
         menu.add_checkbutton(label="Горизонтальні напрямні", variable=self.guides_h_var,
                              command=self._guides_changed)
+        menu.add_checkbutton(label="Прилипати до напрямних", variable=self.snap_guides_var,
+                             command=self._snap_guides_changed)
+        menu.add_checkbutton(label="Лінійки по краях", variable=self.rulers_var,
+                             command=self._rulers_changed)
+        menu.add_checkbutton(label="Попереджати про вихід за межі", variable=self.warn_outside_var,
+                             command=self._warn_outside_changed)
 
         menu = cascade("Довідка")
         menu.add_command(label="Гарячі клавіші та підказки", accelerator="F1", command=self._show_shortcuts)
@@ -3827,8 +3843,28 @@ class LabelDesigner(tk.Tk):
         ttk.Spinbox(steps, from_=2, to=10, width=4, textvariable=self.guide_steps_var,
                     command=self._guides_changed).pack(side="left", padx=6)
         ttk.Label(steps, text="частин").pack(side="left")
+        ttk.Checkbutton(guides, text="Прилипати до напрямних", variable=self.snap_guides_var,
+                        command=self._snap_guides_changed).pack(anchor="w", pady=(6, 0))
         ttk.Label(guides, text="2 — лінія по центру, 3 — на третинах. Лінії видно поверх тексту\n"
-                               "і фото, але вони не друкуються.",
+                               "і фото, але вони не друкуються. З прилипанням елемент\n"
+                               "сам стає рівно на лінію, коли підтягнути його близько.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+
+        canvas_box = ttk.LabelFrame(body, text="Робоча площина", padding=10)
+        canvas_box.pack(fill="x", pady=(10, 0))
+        ttk.Checkbutton(canvas_box, text="Лінійки по краях", variable=self.rulers_var,
+                        command=self._rulers_changed).pack(anchor="w")
+        ttk.Label(canvas_box, text="Шкала в міліметрах зверху і зліва від наліпки,\n"
+                                   "з позначкою, де зараз курсор.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+
+        print_box = ttk.LabelFrame(body, text="Друк", padding=10)
+        print_box.pack(fill="x", pady=(10, 0))
+        ttk.Checkbutton(print_box, text="Попереджати про вихід за межі наліпки",
+                        variable=self.warn_outside_var,
+                        command=self._warn_outside_changed).pack(anchor="w")
+        ttk.Label(print_box, text="Перед друком перевіряє, чи все вміщається. Якщо щось\n"
+                                  "вилазить за край — спитає, бо принтер це обріже.",
                   style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
 
         history = ttk.LabelFrame(body, text="Історія друку", padding=10)
@@ -3868,9 +3904,16 @@ class LabelDesigner(tk.Tk):
         window.bind("<Destroy>", closed, add="+")
         window.bind("<Escape>", lambda _e: window.destroy())
         self.update_idletasks()
-        x = self.winfo_rootx() + (self.winfo_width() - window.winfo_reqwidth()) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - window.winfo_reqheight()) // 4
-        window.geometry(f"+{max(0, x)}+{max(0, y)}")
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        screen = window.winfo_screenheight()
+        if height > screen - 60:
+            # На низькому екрані дозволяємо тягнути вікно за край і гортати.
+            window.resizable(False, True)
+            height = screen - 60
+        x = self.winfo_rootx() + (self.winfo_width() - width) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - height) // 4
+        y = min(max(0, y), max(0, screen - height - 40))
+        window.geometry(f"{width}x{height}+{max(0, x)}+{y}")
         window.focus_force()
         return "break"
 
@@ -3882,12 +3925,36 @@ class LabelDesigner(tk.Tk):
         except (tk.TclError, ValueError):
             return default
 
+    def _snap_guides_changed(self):
+        self.snap_guides = bool(self.snap_guides_var.get())
+        self._save_size_presets()
+
+    def _rulers_changed(self):
+        self.show_rulers = bool(self.rulers_var.get())
+        self._save_size_presets()
+        self.canvas_view.delete("ruler_cursor")
+        self._center_canvas()
+        self._render_all()
+
+    def _warn_outside_changed(self):
+        self.warn_outside = bool(self.warn_outside_var.get())
+        self._save_size_presets()
+
     def _guides_changed(self):
         self.guides_vertical = bool(self.guides_v_var.get())
         self.guides_horizontal = bool(self.guides_h_var.get())
         self.guide_steps = self._int_var(self.guide_steps_var, self.guide_steps, 2, 10)
         self._save_size_presets()
         self._render_all()
+
+    def _guide_positions_mm(self):
+        """Де стоять напрямні, у міліметрах: (вертикальні, горизонтальні)."""
+        steps = max(2, int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)))
+        vertical = ([LABEL_WIDTH_MM * index / steps for index in range(1, steps)]
+                    if self.guides_vertical else [])
+        horizontal = ([LABEL_HEIGHT_MM * index / steps for index in range(1, steps)]
+                      if self.guides_horizontal else [])
+        return vertical, horizontal
 
     def _draw_overlay_guides(self):
         """Напрямні поверх елементів: видно середину наліпки крізь текст і фото."""
@@ -4261,6 +4328,9 @@ class LabelDesigner(tk.Tk):
         self.guides_v_var = tk.BooleanVar(value=self.guides_vertical)
         self.guides_h_var = tk.BooleanVar(value=self.guides_horizontal)
         self.guide_steps_var = tk.IntVar(value=self.guide_steps)
+        self.snap_guides_var = tk.BooleanVar(value=self.snap_guides)
+        self.rulers_var = tk.BooleanVar(value=self.show_rulers)
+        self.warn_outside_var = tk.BooleanVar(value=self.warn_outside)
         self.history_on_var = tk.BooleanVar(value=self.history_enabled)
         self.history_limit_var = tk.IntVar(value=self.history_limit)
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
@@ -4318,6 +4388,7 @@ class LabelDesigner(tk.Tk):
             ("Сітка", self.show_grid_var, self._render_all),
             ("Прив’язка", self.snap_var, None),
             ("Поля", self.safe_margin_var, self._render_all),
+            ("Лінійки", self.rulers_var, self._rulers_changed),
         ):
             ttk.Checkbutton(bottom, text=text, variable=variable, command=command,
                             style="Status.TCheckbutton").pack(side="left", padx=3)
@@ -4375,6 +4446,7 @@ class LabelDesigner(tk.Tk):
         self.canvas.bind("<B1-Motion>", self._canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._canvas_release)
         self.canvas.bind("<Motion>", self._canvas_motion)
+        self.canvas.bind("<Leave>", lambda _event: self.canvas_view.delete("ruler_cursor"))
         self.canvas.bind("<Button-3>", self._canvas_context_menu)
         self.context_menu = self._new_menu(self.canvas)
         self.context_align_menu = self._new_menu(self.context_menu)
@@ -5246,7 +5318,7 @@ class LabelDesigner(tk.Tk):
         view_height = max(1, self.canvas_view.winfo_height())
         label_width = round(LABEL_WIDTH_MM * PX_PER_MM) + 2
         label_height = round(LABEL_HEIGHT_MM * PX_PER_MM) + 2
-        pad = 32
+        pad = 48 if getattr(self, "show_rulers", False) else 32
         x = max(pad, (view_width - label_width) / 2)
         y = max(pad, (view_height - label_height - 24) / 2)
         self.canvas_view.coords(self.canvas_window, x, y)
@@ -5266,6 +5338,8 @@ class LabelDesigner(tk.Tk):
                 x + 3, y + 4, x + label_width + 4, y + label_height + 5,
                 fill=COLORS["shadow"], outline="", tags="decor",
             )
+        if getattr(self, "show_rulers", False):
+            self._draw_rulers(x, y, label_width, label_height)
         self.canvas_view.create_text(
             x + label_width / 2, y + label_height + 18 + (len(glow) * 4 if glow else 0),
             text=size_text(LABEL_WIDTH_MM, LABEL_HEIGHT_MM),
@@ -5278,6 +5352,88 @@ class LabelDesigner(tk.Tk):
                 max(view_width, x + label_width + pad),
                 max(view_height, y + label_height + pad + 40),
             )
+        )
+
+    RULER_SIZE = 17
+
+    def _ruler_steps(self):
+        """Крок рисок і підписів у міліметрах — щоб цифри не наповзали одна на одну."""
+        tick = 1 if PX_PER_MM >= 8 else (2 if PX_PER_MM >= 4 else 5)
+        label = 5 if PX_PER_MM >= 6 else (10 if PX_PER_MM >= 3 else 20)
+        return tick, label
+
+    def _draw_rulers(self, x, y, label_width, label_height):
+        """Шкала в міліметрах зверху і зліва від наліпки."""
+        size = self.RULER_SIZE
+        gap = 4
+        ink = COLORS["muted"]
+        top = y - gap - size
+        left = x - gap - size
+        self.canvas_view.create_rectangle(
+            x, top, x + label_width, y - gap,
+            fill=COLORS["panel"], outline=COLORS["border"], tags=("decor", "ruler"),
+        )
+        self.canvas_view.create_rectangle(
+            left, y, x - gap, y + label_height,
+            fill=COLORS["panel"], outline=COLORS["border"], tags=("decor", "ruler"),
+        )
+        tick, label_step = self._ruler_steps()
+        font = (UI_FONT, 7)
+        for mm in range(0, int(round(LABEL_WIDTH_MM)) + 1, tick):
+            position = x + mm * PX_PER_MM
+            if position > x + label_width:
+                break
+            major = mm % label_step == 0
+            self.canvas_view.create_line(
+                position, y - gap, position, y - gap - (7 if major else 4),
+                fill=ink, tags=("decor", "ruler"),
+            )
+            if major:
+                last = position + 16 > x + label_width
+                self.canvas_view.create_text(
+                    position - 2 if last else position + 2, top + 1, text=str(mm),
+                    anchor="ne" if last else "nw",
+                    fill=ink, font=font, tags=("decor", "ruler"),
+                )
+        for mm in range(0, int(round(LABEL_HEIGHT_MM)) + 1, tick):
+            position = y + mm * PX_PER_MM
+            if position > y + label_height:
+                break
+            major = mm % label_step == 0
+            self.canvas_view.create_line(
+                x - gap, position, x - gap - (7 if major else 4), position,
+                fill=ink, tags=("decor", "ruler"),
+            )
+            if major:
+                last = position + 12 > y + label_height
+                self.canvas_view.create_text(
+                    left + 2, position - 1 if last else position + 1, text=str(mm),
+                    anchor="sw" if last else "nw",
+                    fill=ink, font=font, tags=("decor", "ruler"),
+                )
+
+    def _ruler_cursor(self, canvas_x, canvas_y):
+        """Позначка на лінійках, де зараз курсор."""
+        self.canvas_view.delete("ruler_cursor")
+        if not getattr(self, "show_rulers", False):
+            return
+        try:
+            origin = self.canvas_view.coords(self.canvas_window)
+        except tk.TclError:
+            return
+        if len(origin) < 2:
+            return
+        x, y = origin[0], origin[1]
+        size = self.RULER_SIZE
+        gap = 4
+        color = COLORS["accent"]
+        self.canvas_view.create_line(
+            x + canvas_x, y - gap, x + canvas_x, y - gap - size,
+            fill=color, width=2, tags="ruler_cursor",
+        )
+        self.canvas_view.create_line(
+            x - gap, y + canvas_y, x - gap - size, y + canvas_y,
+            fill=color, width=2, tags="ruler_cursor",
         )
 
     def _mouse_wheel(self, event):
@@ -5699,7 +5855,7 @@ class LabelDesigner(tk.Tk):
                     width=1,
                     tags="grid",
                 )
-                if major:
+                if major and not getattr(self, "show_rulers", False):
                     self.canvas.create_text(x + 2, 2, text=str(mm), anchor="nw", fill="#8a949e", tags="grid")
             for mm in range(1, int(LABEL_HEIGHT_MM)):
                 y = mm_to_px(mm)
@@ -5710,7 +5866,7 @@ class LabelDesigner(tk.Tk):
                     width=1,
                     tags="grid",
                 )
-                if major:
+                if major and not getattr(self, "show_rulers", False):
                     self.canvas.create_text(2, y + 2, text=str(mm), anchor="nw", fill="#8a949e", tags="grid")
         if self.safe_margin_var.get():
             margin = mm_to_px(SAFE_MARGIN_MM)
@@ -5944,6 +6100,73 @@ class LabelDesigner(tk.Tk):
             return 0.0, 0.0
         return (bbox[2] - bbox[0]) / PX_PER_MM, (bbox[3] - bbox[1]) / PX_PER_MM
 
+    def _text_size_mm(self, element):
+        """Розмір тексту в міліметрах без полотна — працює і для закритих вкладок."""
+        px_height = max(7, round(float(element.get("size", 10)) * (PX_PER_MM * 25.4) / 72))
+        try:
+            font = tkfont.Font(
+                family=element.get("font", "Tahoma"), size=-px_height,
+                weight="bold" if element.get("bold") else "normal",
+            )
+            lines = str(element.get("text", "")).split("\n")
+            width = max((font.measure(line) for line in lines), default=0)
+            height = font.metrics("linespace") * max(1, len(lines))
+        except (tk.TclError, ValueError):
+            return 0.0, 0.0
+        return width / PX_PER_MM, height / PX_PER_MM
+
+    def _element_extent_mm(self, element):
+        """Розмір елемента в міліметрах: із полотна, а якщо його там немає — порахований."""
+        width, height = self._element_size_mm(element)
+        if width or height:
+            return width, height
+        if element.get("type") == "text":
+            return self._text_size_mm(element)
+        return 0.0, 0.0
+
+    def _short_name(self, element):
+        """Коротка назва елемента для повідомлень."""
+        if element.get("type") == "text":
+            text = " ".join(str(element.get("text", "")).split())
+            return f"«{text[:28]}»" if text else "порожній текст"
+        kind = element.get("source_kind")
+        if kind == "qr":
+            return f"QR: {str(element.get('code_value', ''))[:24]}"
+        if kind == "code128":
+            return f"Code128: {str(element.get('code_value', ''))[:24]}"
+        return Path(str(element.get("path", "зображення"))).name
+
+    def _outside_elements(self, elements):
+        """Назви елементів, що вилазять за край наліпки — принтер їх обріже."""
+        tolerance = 0.1
+        names = []
+        for element in elements:
+            if not element.get("visible", True):
+                continue
+            width, height = self._element_extent_mm(element)
+            x, y = float(element.get("x", 0)), float(element.get("y", 0))
+            if (x < -tolerance or y < -tolerance
+                    or x + width > LABEL_WIDTH_MM + tolerance
+                    or y + height > LABEL_HEIGHT_MM + tolerance):
+                names.append(self._short_name(element))
+        return names
+
+    def _confirm_outside(self, names, title="Друк", lead="За межі наліпки виходить:"):
+        """True — друкувати далі. Питаємо, лише якщо попередження увімкнене і є що показати."""
+        if not getattr(self, "warn_outside", True) or not names:
+            return True
+        listing = "\n".join(f"• {name}" for name in names[:6])
+        if len(names) > 6:
+            listing += f"\n• …та ще {len(names) - 6}"
+        return messagebox.askyesno(
+            title,
+            f"{lead}\n\n{listing}\n\n"
+            f"Наліпка {size_text(LABEL_WIDTH_MM, LABEL_HEIGHT_MM)} — принтер обріже те,\n"
+            "що не вміщається. Друкувати все одно?\n\n"
+            "Вимкнути це попередження: ⚙ → Друк.",
+            icon="warning",
+        )
+
     def _snap_position(self, element, x, y):
         width, height = self._element_size_mm(element)
         x, y, _guides = self._snap_box(x, y, width, height, {element["id"]})
@@ -5958,6 +6181,10 @@ class LabelDesigner(tk.Tk):
         y = round(y * 2) / 2
         x_lines = [0.0, SAFE_MARGIN_MM, LABEL_WIDTH_MM / 2, LABEL_WIDTH_MM - SAFE_MARGIN_MM, LABEL_WIDTH_MM]
         y_lines = [0.0, SAFE_MARGIN_MM, LABEL_HEIGHT_MM / 2, LABEL_HEIGHT_MM - SAFE_MARGIN_MM, LABEL_HEIGHT_MM]
+        if getattr(self, "snap_guides", True):
+            guide_x, guide_y = self._guide_positions_mm()
+            x_lines.extend(guide_x)
+            y_lines.extend(guide_y)
         for other in self.elements:
             if other["id"] in exclude or not other.get("visible", True):
                 continue
@@ -6258,6 +6485,7 @@ class LabelDesigner(tk.Tk):
         return "break"
 
     def _canvas_drag(self, event):
+        self._ruler_cursor(event.x, event.y)
         if self.inline_editor:
             return
         if self.rotate_state:
@@ -7037,6 +7265,7 @@ class LabelDesigner(tk.Tk):
 
     def _canvas_motion(self, event):
         """Підказувати курсором, що можна зробити в цій точці."""
+        self._ruler_cursor(event.x, event.y)
         if self.drag_start or self.resize_state or self.rotate_state:
             return
         hits = self.canvas.find_overlapping(event.x - 1, event.y - 1, event.x + 1, event.y + 1)
@@ -7175,7 +7404,10 @@ class LabelDesigner(tk.Tk):
             self.update_auto_check = data["update_check"]
         for key, attribute in (("history_on", "history_enabled"),
                                ("guides_v", "guides_vertical"),
-                               ("guides_h", "guides_horizontal")):
+                               ("guides_h", "guides_horizontal"),
+                               ("snap_guides", "snap_guides"),
+                               ("rulers", "show_rulers"),
+                               ("warn_outside", "warn_outside")):
             if isinstance(data.get(key), bool):
                 setattr(self, attribute, data[key])
         try:
@@ -7208,6 +7440,9 @@ class LabelDesigner(tk.Tk):
             "history_limit": int(getattr(self, "history_limit", PRINT_HISTORY_DEFAULT)),
             "guides_v": bool(getattr(self, "guides_vertical", False)),
             "guides_h": bool(getattr(self, "guides_horizontal", False)),
+            "snap_guides": bool(getattr(self, "snap_guides", True)),
+            "rulers": bool(getattr(self, "show_rulers", False)),
+            "warn_outside": bool(getattr(self, "warn_outside", True)),
             "guide_steps": int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)),
         }
         try:
@@ -8124,6 +8359,9 @@ if ($queue) {{
             messagebox.showerror("Серійний друк", f"Не вдалося сформувати етикетки:\n{exc}")
             return
 
+        if not self._confirm_outside(self._outside_elements(self.elements), title="Серійний друк"):
+            return
+
         total = len(layouts) * copies
         if not messagebox.askyesno(
             "Серійний друк",
@@ -8210,6 +8448,9 @@ if ($queue) {{
             if element["type"] == "image" and not os.path.isfile(element["path"]):
                 messagebox.showerror("Друк", f"Не знайдено зображення:\n{element['path']}")
                 return
+
+        if not self._confirm_outside(self._outside_elements(self.elements)):
+            return
 
         try:
             layout = self._print_ready_layout(self._layout_data())
