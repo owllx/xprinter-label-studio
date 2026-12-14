@@ -65,6 +65,11 @@ GUIDE_COLOR = "#ff2d95"
 GUIDE_STEPS_DEFAULT = 2
 PRINT_HISTORY_DEFAULT = 10
 PRINT_HISTORY_MAX = 50
+COPIES_MAX = 99
+QUICK_COPIES = (1, 2, 3, 5, 10, 20)
+# «Великий тираж»: якщо наліпок за один друк більше за поріг — перепитати.
+BIG_RUN_DEFAULT = 5
+BIG_RUN_MAX = 999
 IMAGE_FILETYPES = "*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff"
 # Межі розміру наліпки: XP-420B друкує смугу шириною до 108 мм.
 MIN_LABEL_MM = 5.0
@@ -507,7 +512,136 @@ def render_icon(name, color, size=18):
         line((4.0, 3.0), (20.0, 3.0))
         line((4.0, 21.0), (20.0, 21.0))
         bar(6.5, 9.0, 17.5, 15.0)
+    elif name == "repeat":
+        # Кругова стрілка «ще раз» (за годинниковою): розрив угорі праворуч, вістря на кінці дуги.
+        cx, cy, radius = 12.0, 12.6, 7.3
+        half = stroke / 2
+        draw.arc(
+            (cx * unit - radius * unit - half, cy * unit - radius * unit - half,
+             cx * unit + radius * unit + half, cy * unit + radius * unit + half),
+            start=12, end=292, fill=color, width=stroke,
+        )
+        start = math.radians(12)
+        sx, sy = pt(cx + radius * math.cos(start), cy + radius * math.sin(start))
+        draw.ellipse((sx - half, sy - half, sx + half, sy + half), fill=color)
+        end = math.radians(292)
+        ex, ey = cx + radius * math.cos(end), cy + radius * math.sin(end)
+        dx, dy = -math.sin(end), math.cos(end)   # напрям руху по дузі
+        nx, ny = math.cos(end), math.sin(end)    # від центру назовні
+        draw.polygon([
+            pt(ex + dx * 3.9, ey + dy * 3.9),
+            pt(ex - dx * 0.8 + nx * 3.6, ey - dy * 0.8 + ny * 3.6),
+            pt(ex - dx * 0.8 - nx * 3.6, ey - dy * 0.8 - ny * 3.6),
+        ], fill=color)
+    elif name == "warn":
+        # Коло зі «знаком оклику», вирізаним до прозорого.
+        draw.ellipse((*pt(1.2, 1.2), *pt(22.8, 22.8)), fill=color)
+        clear = (0, 0, 0, 0)
+        draw.rounded_rectangle((*pt(10.5, 5.6), *pt(13.5, 14.4)), radius=1.5 * unit, fill=clear)
+        draw.ellipse((*pt(10.4, 16.2), *pt(13.6, 19.4)), fill=clear)
+    elif name == "ok":
+        # Коло з галочкою, вирізаною до прозорого.
+        draw.ellipse((*pt(1.2, 1.2), *pt(22.8, 22.8)), fill=color)
+        clear = (0, 0, 0, 0)
+        tick = [pt(7.0, 12.4), pt(10.6, 16.0), pt(17.2, 8.6)]
+        width = max(1, round(2.6 * unit))
+        draw.line(tick, fill=clear, width=width, joint="curve")
+        for x, y in (tick[0], tick[-1]):
+            draw.ellipse((x - width / 2, y - width / 2, x + width / 2, y + width / 2), fill=clear)
+    elif name == "stack":
+        # Стос наліпок: дві рамки позаду, повна попереду.
+        draw.rounded_rectangle((*pt(7.0, 2.5), *pt(21.5, 13.0)), radius=1.6 * unit,
+                               outline=color, width=max(1, round(1.6 * unit)))
+        draw.rounded_rectangle((*pt(4.8, 5.8), *pt(19.3, 16.3)), radius=1.6 * unit,
+                               fill=(0, 0, 0, 0), outline=color, width=max(1, round(1.6 * unit)))
+        draw.rounded_rectangle((*pt(2.5, 9.0), *pt(17.0, 21.5)), radius=1.6 * unit, fill=color)
     return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def render_switch(on, colors, hover=False, width=40, height=22):
+    """Перемикач-«пігулка» у кольорах теми (як у телефоні), зі згладженими краями."""
+    scale = 4
+    w, h = width * scale, height * scale
+    image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    if on:
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2,
+                               fill=colors["accent_hover"] if hover else colors["accent"])
+        knob = h - 6 * scale
+        left = w - 3 * scale - knob
+        draw.ellipse((left, 3 * scale, left + knob, 3 * scale + knob), fill=colors["accent_text"])
+    else:
+        edge = colors["text"] if hover else colors["muted"]
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=h // 2,
+                               fill=colors["accent_soft"] if hover else colors["soft"],
+                               outline=edge, width=round(1.6 * scale))
+        knob = h - 11 * scale
+        top = (h - knob) // 2
+        draw.ellipse((6 * scale, top, 6 * scale + knob, top + knob), fill=edge)
+    return image.resize((width, height), Image.Resampling.LANCZOS)
+
+
+def render_checkbox(on, colors, hover=False, enabled=True, size=20):
+    """Квадратик-позначка з галочкою; вимкнений — блідий."""
+    scale = 4
+    s = size * scale
+    image = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    radius = 5 * scale
+    if on:
+        fill = colors["accent"] if enabled else colors["accent_disabled"]
+        if hover and enabled:
+            fill = colors["accent_hover"]
+        draw.rounded_rectangle((0, 0, s - 1, s - 1), radius=radius, fill=fill)
+        unit = s / 20.0
+        points = [(5.2 * unit, 10.4 * unit), (8.6 * unit, 13.8 * unit), (14.9 * unit, 6.6 * unit)]
+        width = round(2.3 * unit)
+        draw.line(points, fill=colors["accent_text"], width=width, joint="curve")
+        for x, y in (points[0], points[-1]):
+            draw.ellipse((x - width / 2, y - width / 2, x + width / 2, y + width / 2), fill=colors["accent_text"])
+    else:
+        edge = colors["border"] if not enabled else (colors["accent"] if hover else colors["muted"])
+        draw.rounded_rectangle((0, 0, s - 1, s - 1), radius=radius,
+                               fill=colors["soft"] if not enabled else colors["field"],
+                               outline=edge, width=round(1.7 * scale))
+    return image.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def render_label_stack(thumbs, layers=1, box=(120, 80), dark=False):
+    """Мініатюра наліпки з м'якою тінню. Кілька наліпок — «стосом»: задні виглядають з-за передньої.
+
+    thumbs — зображення наліпок (передня перша); якщо layers більше, задні наліпки порожні.
+    """
+    layers = max(1, min(3, max(int(layers), len(thumbs))))
+    offset = 6 if box[1] >= 60 else 4
+    margin = max(5, min(10, box[1] // 8))
+    cards = []
+    for index in range(layers):
+        if index < len(thumbs):
+            card = thumbs[index].convert("RGBA")
+            card.thumbnail((box[0] - offset * (layers - 1), box[1] - offset * (layers - 1)),
+                           Image.Resampling.LANCZOS)
+        else:
+            front = cards[0]
+            card = Image.new("RGBA", front.size, "#f4f6f9")
+            ImageDraw.Draw(card).rectangle((0, 0, card.width - 1, card.height - 1), outline="#c9d2dc")
+        cards.append(card)
+    width = max(card.width for card in cards) + offset * (layers - 1) + 2 * margin
+    height = max(card.height for card in cards) + offset * (layers - 1) + 2 * margin
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    spots = []
+    for index, card in enumerate(cards):
+        # Передня — ліворуч унизу, кожна задня — на крок правіше й вище.
+        spots.append((margin + index * offset, margin + (layers - 1 - index) * offset))
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    shadow_draw = ImageDraw.Draw(shadow)
+    for (x, y), card in zip(spots, cards):
+        shadow_draw.rounded_rectangle((x - 1, y + 2, x + card.width + 1, y + card.height + 4), radius=4,
+                                      fill=(0, 0, 0, 150 if dark else 70))
+    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(2, margin * 0.4))))
+    for (x, y), card in reversed(list(zip(spots, cards))):
+        canvas.alpha_composite(card, (x, y))
+    return canvas
 
 
 def render_theme_swatch(theme, width=46, height=26):
@@ -712,6 +846,48 @@ def plural_objects(count):
     if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
         return "об’єкти"
     return "об’єктів"
+
+
+def plural(count, one, few, many):
+    """Українські форми числа: 1 наліпка, 2 наліпки, 5 наліпок."""
+    count = abs(int(count))
+    if count % 10 == 1 and count % 100 != 11:
+        return one
+    if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return few
+    return many
+
+
+LABEL_FORMS = {
+    "nom": ("наліпка", "наліпки", "наліпок"),  # Разом: 1 наліпка
+    "acc": ("наліпку", "наліпки", "наліпок"),  # Друкувати 1 наліпку, надруковано 21 наліпку
+    "gen": ("наліпки", "наліпок", "наліпок"),  # набір із 1 наліпки
+}
+
+
+def labels_text(count, case="nom"):
+    return f"{count} {plural(count, *LABEL_FORMS[case])}"
+
+
+def tabs_text(count):
+    return f"{count} {plural(count, 'вкладка', 'вкладки', 'вкладок')}"
+
+
+def rows_text(count):
+    return f"{count} {plural(count, 'рядок', 'рядки', 'рядків')}"
+
+
+def mix_colors(first, second, amount):
+    """Колір між first і second: amount=0 — перший, 1 — другий."""
+    a = Image.new("RGB", (1, 1), first).getpixel((0, 0))
+    b = Image.new("RGB", (1, 1), second).getpixel((0, 0))
+    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
+
+
+def readable_text(color):
+    """Чорний чи білий текст — що краще читається на тлі color."""
+    r, g, b = Image.new("RGB", (1, 1), color).getpixel((0, 0))
+    return "#111111" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#ffffff"
 
 
 _SOURCE_CACHE = {}
@@ -1232,6 +1408,106 @@ class ToolTip:
         if self.tip:
             self.tip.destroy()
             self.tip = None
+
+
+class Stepper(ttk.Frame):
+    """Лічильник «− N +»: кнопки, поле лише для цифр, коліщатко миші та стрілки клавіатури.
+
+    live=True — command на кожну зміну, навіть посеред набору цифр.
+    live=False — лише коли число «прийнято»: кнопки, коліщатко, Enter або вихід із поля.
+    """
+
+    def __init__(self, parent, value=1, low=1, high=COPIES_MAX, big=False, command=None, style="TFrame",
+                 live=True):
+        super().__init__(parent, style=style)
+        self.low, self.high, self.command, self.live = int(low), int(high), command, live
+        self.var = tk.StringVar(value=str(self._clamp(value)))
+        self._committed = self.get()
+        allowed = (self.register(self._allowed), "%P")
+        button_style = "StepBig.TButton" if big else "Step.TButton"
+        self.minus = ttk.Button(self, text="−", style=button_style, width=3 if big else 2, takefocus=0,
+                                command=lambda: self.bump(-1))
+        self.entry = ttk.Entry(
+            self, textvariable=self.var, width=3 if big else max(3, len(str(self.high)) + 1),
+            justify="center", font=(UI_FONT, 22 if big else 10, "bold"),
+            validate="key", validatecommand=allowed,
+        )
+        self.plus = ttk.Button(self, text="+", style=button_style, width=3 if big else 2, takefocus=0,
+                               command=lambda: self.bump(1))
+        self.minus.pack(side="left", fill="y")
+        self.entry.pack(side="left", fill="y", padx=5 if big else 3)
+        self.plus.pack(side="left", fill="y")
+        for widget in (self.minus, self.entry, self.plus):
+            widget.bind("<MouseWheel>", self._wheel)
+            widget.bind("<Button-4>", lambda _event: self.bump(1))
+            widget.bind("<Button-5>", lambda _event: self.bump(-1))
+        for key, delta in (("<Up>", 1), ("<Down>", -1), ("<Prior>", 10), ("<Next>", -10)):
+            self.entry.bind(key, lambda _event, step=delta: self.bump(step))
+        self.entry.bind("<FocusOut>", lambda _event: self.commit(), add="+")
+        self.entry.bind("<Return>", lambda _event: self.commit(), add="+")
+        self.var.trace_add("write", self._changed)
+
+    def _allowed(self, proposed):
+        return proposed == "" or (proposed.isdigit() and len(proposed) <= len(str(self.high)))
+
+    def _clamp(self, value):
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = self.low
+        return max(self.low, min(self.high, value))
+
+    def _changed(self, *_args):
+        if self.live and self.command:
+            self.command(self.get())
+
+    def _wheel(self, event):
+        return self.bump(1 if getattr(event, "delta", 0) > 0 else -1)
+
+    def get(self):
+        """Поточне число; порожнє поле чи 0 — найменше дозволене."""
+        text = self.var.get().strip()
+        return self._clamp(text) if text else self.low
+
+    def set(self, value):
+        selected = self.entry.selection_present()
+        self.var.set(str(self._clamp(value)))
+        if selected:
+            # Було виділено — виділити все нове число, інакше підсвітиться лише його частина.
+            self.select_all()
+        if not self.live:
+            self.commit()
+
+    def bump(self, delta):
+        if not self.entry.instate(["disabled"]):
+            self.set(self.get() + delta)
+        return "break"
+
+    def normalize(self):
+        if self.var.get() != str(self.get()):
+            self.var.set(str(self.get()))
+
+    def commit(self):
+        """Поле втратило фокус чи натиснули Enter: виправити число й (для live=False) повідомити."""
+        self.normalize()
+        value = self.get()
+        if not self.live and value != self._committed:
+            self._committed = value
+            if self.command:
+                self.command(value)
+
+    def set_enabled(self, enabled):
+        for widget in (self.minus, self.entry, self.plus):
+            widget.state(["!disabled"] if enabled else ["disabled"])
+
+    def select_all(self):
+        """Виділити число: наступна цифра з клавіатури замінить його повністю."""
+        self.entry.selection_range(0, "end")
+        self.entry.icursor("end")
+
+    def focus_entry(self):
+        self.entry.focus_set()
+        self.select_all()
 
 
 class BWControls:
@@ -2131,6 +2407,8 @@ class LabelDocument:
         self.height = float(height)
         self.dirty = False
         self.active_preset_display = None
+        # Скільки копій цієї вкладки друкували востаннє у «Друку кількох вкладок».
+        self.print_copies = None
 
 
 class LabelDesigner(tk.Tk):
@@ -2243,6 +2521,12 @@ class LabelDesigner(tk.Tk):
         self.update_progress_at = 0.0
         self.update_auto_check = True
         self.ask_copies = False
+        self.per_tab_copies = False
+        self.big_run_confirm = True
+        self.big_run_threshold = BIG_RUN_DEFAULT
+        self.last_job = None
+        self.pending_job = None
+        self.theme_hooks = []
         self.seen_version = ""
         self.update_window = None
         self.update_progress = None
@@ -2255,6 +2539,7 @@ class LabelDesigner(tk.Tk):
         self.theme_name = DEFAULT_THEME
         last_size = self._load_size_presets()
         self.print_history = self._load_history()[:self.history_limit]
+        self.last_job = self._load_last_job()
         COLORS.clear()
         COLORS.update(THEMES[self.theme_name])
 
@@ -2555,110 +2840,372 @@ class LabelDesigner(tk.Tk):
         name = self._doc_title(doc) if doc is not None else APP_NAME
         self.title(f"{name} · {size_text(LABEL_WIDTH_MM, LABEL_HEIGHT_MM)} — {APP_NAME}")
 
+    def _doc_size(self, doc):
+        if doc is self.doc:
+            return LABEL_WIDTH_MM, LABEL_HEIGHT_MM
+        return doc.width, doc.height
+
     def _print_tabs_dialog(self):
-        """Вибрати кілька відкритих вкладок і надрукувати їх одним заходом."""
+        """Друк кількох вкладок одним заходом: позначити вкладки; кількість — своя для кожної або одна на всі."""
         self._stash_document()
-        dialog = tk.Toplevel(self)
-        dialog.title("Друк кількох вкладок")
-        self._themed(dialog, bg="panel")
-        dialog.transient(self)
-        dialog.resizable(False, False)
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Які вкладки друкувати?", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8)
+        if self.printing_active:
+            messagebox.showinfo("Друк кількох вкладок", "Зачекайте — попередній друк ще йде.")
+            return
+        documents = list(self.documents)
+        printable = [doc for doc in documents if doc.elements]
+        if not printable:
+            messagebox.showwarning("Друк кількох вкладок", "У жодній вкладці ще немає елементів — друкувати нічого.")
+            return
+        ask = bool(self.ask_copies)
+        shared_start = 1 if ask else self._int_var(self.copies_var, 1, 1, COPIES_MAX)
+        thumbs = {id(doc): self._thumb_image(self._layout_data(doc=doc)) for doc in printable}
+        panel, soft = COLORS["panel"], COLORS["soft"]
+        window = self._dialog("Друк кількох вкладок")
+        result = {}
+        armed = {"total": None}
+        self._dialog_head(
+            window, "Друк кількох вкладок", "Які вкладки друкувати?",
+            "Позначте потрібні. Кількість — своя для кожної вкладки або одна на всі.",
+            self._stack_photo([thumbs[id(doc)] for doc in printable[:3]], layers=len(printable)),
         )
-        choices = []
-        for row, doc in enumerate(self.documents, start=1):
-            variable = tk.BooleanVar(value=doc is self.doc and bool(doc.elements))
-            label = (f"{self._doc_title(doc)}   ·   {size_text(doc.width, doc.height)}"
-                     f"   ·   елементів: {len(doc.elements)}")
-            check = ttk.Checkbutton(frame, text=label, variable=variable)
-            check.grid(row=row, column=0, columnspan=3, sticky="w", pady=1)
-            if not doc.elements:
-                check.state(["disabled"])
-            choices.append((doc, variable))
-        row = len(self.documents) + 1
-        copies_var = tk.IntVar(value=self.copies_var.get() or 1)
-        if not self.ask_copies:
-            ttk.Label(frame, text="Копій кожної").grid(row=row, column=0, sticky="w", pady=(10, 0))
-            ttk.Spinbox(frame, from_=1, to=99, textvariable=copies_var, width=6).grid(
-                row=row, column=1, sticky="w", pady=(10, 0), padx=(6, 0)
+
+        # ---- Список вкладок ----
+        list_box = ttk.Frame(window, padding=(16, 12, 16, 4))
+        list_box.pack(fill="both", expand=True)
+        header = ttk.Frame(list_box)
+        header.pack(fill="x", padx=8, pady=(0, 4))
+        ttk.Label(header, text="ВКЛАДКИ", style="Caption.TLabel").pack(side="left")
+        if len(documents) > 6:
+            holder = ttk.Frame(list_box)
+            holder.pack(fill="both", expand=True)
+            scroller = tk.Canvas(holder, highlightthickness=0, bg=panel, height=6 * 68)
+            bar = ttk.Scrollbar(holder, orient="vertical", command=scroller.yview)
+            scroller.configure(yscrollcommand=bar.set)
+            scroller.pack(side="left", fill="both", expand=True)
+            bar.pack(side="right", fill="y")
+            rows_host = tk.Frame(scroller, bg=panel)
+            rows_item = scroller.create_window(0, 0, window=rows_host, anchor="nw")
+            # Рядки — на всю ширину смуги прокрутки, навіть коли вікно ширше за самі рядки.
+            scroller.bind("<Configure>", lambda event: scroller.itemconfigure(rows_item, width=event.width))
+
+            def fit(_event=None):
+                scroller.configure(width=rows_host.winfo_reqwidth(),
+                                   scrollregion=(0, 0, rows_host.winfo_reqwidth(), rows_host.winfo_reqheight()))
+
+            def wheel(event):
+                step = 1 if getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0 else -1
+                scroller.yview_scroll(step, "units")
+                return "break"
+
+            def see(frame):
+                """Прокрутити список так, щоб рядок frame було видно повністю."""
+                window.update_idletasks()
+                total = max(1, rows_host.winfo_reqheight())
+                top, bottom = frame.winfo_y(), frame.winfo_y() + frame.winfo_height()
+                view_top, view_height = scroller.canvasy(0), scroller.winfo_height()
+                if bottom > view_top + view_height:
+                    scroller.yview_moveto((bottom - view_height) / total)
+                elif top < view_top:
+                    scroller.yview_moveto(top / total)
+
+            rows_host.bind("<Configure>", fit)
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                window.bind(sequence, wheel)
+        else:
+            rows_host = tk.Frame(list_box, bg=panel)
+            rows_host.pack(fill="both", expand=True)
+
+            def see(_frame):
+                pass
+
+        check_photos = {}
+
+        def check_photo(on, hover, enabled):
+            key = (bool(on), bool(hover), bool(enabled))
+            if key not in check_photos:
+                check_photos[key] = ImageTk.PhotoImage(
+                    render_checkbox(key[0], COLORS, hover=key[1], enabled=key[2])
+                )
+            return check_photos[key]
+
+        name_font = tkfont.Font(family=UI_FONT, size=10, weight="bold")
+
+        def elide(text, width):
+            if name_font.measure(text) <= width:
+                return text
+            while text and name_font.measure(text + "…") > width:
+                text = text[:-1]
+            return text + "…"
+
+        rows = []
+        for index, doc in enumerate(documents):
+            enabled = bool(doc.elements)
+            if index:
+                tk.Frame(rows_host, height=1, bg=COLORS["border"]).pack(fill="x", padx=10)
+            frame = tk.Frame(rows_host, bg=panel, padx=10, pady=7, cursor="hand2" if enabled else "")
+            frame.pack(fill="x")
+            check = tk.Label(frame, bg=panel, borderwidth=0)
+            check.pack(side="left", padx=(0, 10))
+            pic_box = tk.Frame(frame, bg=panel, width=76, height=54)
+            pic_box.pack_propagate(False)
+            pic_box.pack(side="left", padx=(0, 12))
+            photo = self._stack_photo([thumbs.get(id(doc))], 1, box=(64, 42))
+            picture = tk.Label(pic_box, bg=panel, borderwidth=0, image=photo or "")
+            picture.image = photo
+            picture.pack(expand=True)
+            right = tk.Frame(frame, bg=panel)
+            right.pack(side="right", padx=(16, 0))
+            texts = tk.Frame(frame, bg=panel)
+            texts.pack(side="left", fill="x", expand=True)
+            name = tk.Label(texts, text=elide(self._doc_title(doc), 230), bg=panel, font=(UI_FONT, 10, "bold"),
+                            anchor="w")
+            name.pack(fill="x")
+            count = len(doc.elements)
+            size = size_text(*self._doc_size(doc))
+            meta = tk.Label(
+                texts, bg=panel, fg=COLORS["muted"], font=(UI_FONT, 9), anchor="w",
+                text=(f"{size} · {count} {plural(count, 'елемент', 'елементи', 'елементів')}" if enabled
+                      else f"{size} · порожня, друкувати нічого"),
             )
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=row + 1, column=0, columnspan=3, sticky="ew", pady=(14, 0))
+            meta.pack(fill="x")
+            stepper = Stepper(right, value=1 if ask else (doc.print_copies or shared_start),
+                              command=lambda _value: refresh())
+            shared_label = tk.Label(right, bg=panel, font=(UI_FONT, 11, "bold"))
+            rows.append({
+                "doc": doc, "enabled": enabled, "hover": False, "frame": frame, "check": check,
+                "name": name, "stepper": stepper, "shared_label": shared_label,
+                "var": tk.BooleanVar(value=enabled and doc is self.doc),
+                "clickable": (frame, check, pic_box, picture, texts, name, meta),
+                "painted": (frame, check, pic_box, picture, right, texts, name, meta, shared_label),
+            })
+
+        def paint(row):
+            on = bool(row["var"].get())
+            bg = soft if row["hover"] and row["enabled"] else panel
+            for widget in row["painted"]:
+                widget.configure(bg=bg)
+            row["check"].configure(image=check_photo(on, row["hover"], row["enabled"]))
+            row["name"].configure(fg=COLORS["text"] if on else COLORS["muted"])
+            row["shared_label"].configure(fg=COLORS["accent"] if on else COLORS["muted"])
+            row["stepper"].configure(style="Soft.TFrame" if bg == soft else "TFrame")
+            row["stepper"].set_enabled(on)
+
+        def set_hover(row, value):
+            if row["hover"] != value:
+                row["hover"] = value
+                paint(row)
+
+        def left(row, event):
+            # <Leave> приходить і тоді, коли курсор просто перейшов на вкладений елемент рядка.
+            widget = window.winfo_containing(event.x_root, event.y_root)
+            path, frame_path = str(widget) if widget is not None else "", str(row["frame"])
+            set_hover(row, path == frame_path or path.startswith(frame_path + "."))
+
+        def toggle(row):
+            if row["enabled"]:
+                row["var"].set(not row["var"].get())
+                refresh()
+
+        for row in rows:
+            for widget in row["clickable"]:
+                widget.bind("<Button-1>", lambda _event, r=row: toggle(r))
+            row["frame"].bind("<Enter>", lambda _event, r=row: set_hover(r, True))
+            row["frame"].bind("<Leave>", lambda event, r=row: left(r, event))
+            # Tab по числах прокручує довгий список до рядка, де зараз курсор.
+            row["stepper"].entry.bind("<FocusIn>", lambda _event, r=row: see(r["frame"]), add="+")
 
         def set_all(value):
-            for doc, variable in choices:
-                if doc.elements:
-                    variable.set(value)
+            for row in rows:
+                if row["enabled"]:
+                    row["var"].set(value)
+            refresh()
 
-        def start():
-            selected = [doc for doc, variable in choices if variable.get() and doc.elements]
-            if not selected:
-                messagebox.showwarning("Друк", "Позначте хоча б одну вкладку з елементами", parent=dialog)
-                return
-            if self.ask_copies:
-                copies = simpledialog.askinteger("Друк", f"Вкладок: {len(selected)}. Скільки копій кожної? (1–99)",
-                                                 parent=dialog, initialvalue=1, minvalue=1, maxvalue=99)
-                if copies is None:
-                    return
+        ttk.Button(header, text="Жодної", style="Link.TButton", takefocus=0,
+                   command=lambda: set_all(False)).pack(side="right")
+        ttk.Button(header, text="Усі", style="Link.TButton", takefocus=0,
+                   command=lambda: set_all(True)).pack(side="right", padx=(0, 2))
+
+        # ---- Одна кількість на всі чи своя для кожної ----
+        options = tk.Frame(window, bg=soft, padx=16, pady=12)
+        options.pack(fill="x", padx=22, pady=(8, 16))
+        mode_switch = self._switch(options, self.per_tab_copies_var, command=lambda: mode_changed(), bg="soft")
+        mode_switch.pack(side="right", anchor="n", padx=(16, 0))
+        mode_title = tk.Label(options, text="Своя кількість для кожної вкладки", bg=soft, fg=COLORS["text"],
+                              font=(UI_FONT, 10, "bold"), anchor="w", cursor="hand2")
+        mode_title.pack(fill="x")
+        mode_title.bind("<Button-1>", mode_switch.toggle)
+        mode_title.bind("<Enter>", lambda _event: mode_switch.set_hover(True))
+        mode_title.bind("<Leave>", lambda _event: mode_switch.set_hover(False))
+        mode_hint = tk.Label(options, bg=soft, fg=COLORS["muted"], font=(UI_FONT, 9), anchor="w", justify="left")
+        mode_hint.pack(fill="x", pady=(2, 0))
+        shared_row = tk.Frame(options, bg=soft)
+        tk.Label(shared_row, text="Копій кожної вкладки", bg=soft, fg=COLORS["text"]).pack(side="left")
+        shared = Stepper(shared_row, value=shared_start, style="Soft.TFrame", command=lambda _value: refresh())
+        shared.pack(side="left", padx=(12, 0))
+
+        strip = self._warn_strip(window)
+        footer = self._dialog_footer(window)
+        summary = ttk.Label(footer, style="Strong.TLabel")
+        summary.pack(side="left")
+        primary = ttk.Button(footer, style="Primary.TButton", command=lambda: submit())
+        primary.pack(side="right")
+        cancel = ttk.Button(footer, text="Скасувати", style="Ghost.TButton", command=window.destroy)
+        cancel.pack(side="right", padx=(0, 8))
+        cancel.bind("<Return>", lambda _event: (window.destroy(), "break")[1])
+
+        def per_tab():
+            return bool(self.per_tab_copies_var.get())
+
+        def count_for(row):
+            return row["stepper"].get() if per_tab() else shared.get()
+
+        def picked_rows():
+            return [row for row in rows if row["enabled"] and row["var"].get()]
+
+        def refresh():
+            picked = picked_rows()
+            total = sum(count_for(row) for row in picked)
+            for row in rows:
+                row["shared_label"].configure(text=f"× {shared.get()}")
+                paint(row)
+            summary.configure(
+                text=f"{tabs_text(len(picked))} · {labels_text(total)}" if picked else "Нічого не позначено",
+                style="WarnText.TLabel" if self._big_run(total) else "Strong.TLabel",
+            )
+            if armed["total"] is not None and armed["total"] != total:
+                armed["total"] = None
+                strip.pack_forget()
+            if armed["total"] is None:
+                primary.configure(text=f"Друкувати {labels_text(total, 'acc')}" if picked else "Друкувати",
+                                  style="Primary.TButton")
+            primary.state(["!disabled"] if picked else ["disabled"])
+
+        def layout_mode(each=None):
+            """Лічильник біля кожної вкладки чи «× N» і одне спільне число. each — показати примусово."""
+            each = per_tab() if each is None else each
+            for row in rows:
+                if not row["enabled"]:
+                    continue
+                if each:
+                    row["shared_label"].pack_forget()
+                    row["stepper"].pack(side="right")
+                else:
+                    row["stepper"].pack_forget()
+                    row["shared_label"].pack(side="right")
+            if each:
+                shared_row.pack_forget()
+                mode_hint.configure(text="Біля кожної вкладки — власне число.\n"
+                                         "Вимкніть, щоб задати одне на всі.")
             else:
-                try:
-                    copies = int(copies_var.get())
-                    if not 1 <= copies <= 99:
-                        raise ValueError
-                except (ValueError, tk.TclError):
-                    messagebox.showerror("Друк", "Кількість копій має бути від 1 до 99", parent=dialog)
-                    return
-            dialog.destroy()
-            self._print_documents(selected, copies)
+                shared_row.pack(fill="x", pady=(10, 0))
+                mode_hint.configure(text="Зараз одне число на всі позначені вкладки.\n"
+                                         "Увімкніть, щоб кожній задати своє.")
 
-        ttk.Button(buttons, text="Усі", style="Tool.TButton", command=lambda: set_all(True)).pack(side="left")
-        ttk.Button(buttons, text="Жодної", style="Tool.TButton", command=lambda: set_all(False)).pack(
-            side="left", padx=(4, 0)
-        )
-        ttk.Button(buttons, text="Друкувати", style="AccentSmall.TButton", command=start).pack(side="right")
-        ttk.Button(buttons, text="Скасувати", command=dialog.destroy).pack(side="right", padx=(0, 6))
-        dialog.bind("<Escape>", lambda _e: dialog.destroy())
-        dialog.update_idletasks()
-        x = self.winfo_rootx() + (self.winfo_width() - dialog.winfo_width()) // 2
-        y = self.winfo_rooty() + (self.winfo_height() - dialog.winfo_height()) // 3
-        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
-        dialog.grab_set()
+        def first_stepper():
+            if not per_tab():
+                return shared
+            return next((row["stepper"] for row in picked_rows()), None)
 
-    def _print_documents(self, documents, copies):
-        printer = self.printer_var.get().strip()
-        if not printer or not self.connection_ok:
-            messagebox.showwarning("Друк", "Спочатку дочекайтеся зеленого індикатора підключення принтера.")
-            return
-        layouts = []
-        overflow = []
+        def mode_changed():
+            self._per_tab_changed()
+            if per_tab():
+                for row in rows:
+                    row["stepper"].set(shared.get())
+            layout_mode()
+            refresh()
+            # Фокус був у полі, яке щойно сховалося, — перевести на видиме, щоб цифри не йшли «в нікуди».
+            try:
+                focused = window.focus_get()
+            except (KeyError, tk.TclError):
+                focused = None
+            if isinstance(focused, ttk.Entry) and not focused.winfo_viewable():
+                target = first_stepper()
+                if target is not None:
+                    target.focus_entry()
+                else:
+                    primary.focus_set()
+
+        def submit(_event=None):
+            picked = picked_rows()
+            if not picked:
+                return "break"
+            chosen = [(row["doc"], count_for(row)) for row in picked]
+            total = sum(copies for _doc, copies in chosen)
+            if not self._printer_ready("Друк кількох вкладок", parent=window):
+                return "break"
+            if self._big_run(total) and armed["total"] != total:
+                armed["total"] = total
+                strip.arm(total, footer.line)
+                primary.configure(text=f"Так, друкувати {total}", style="Warn.TButton")
+                return "break"
+            if per_tab():
+                for row in rows:
+                    if row["enabled"]:
+                        row["doc"].print_copies = row["stepper"].get()
+            result["chosen"] = chosen
+            window.destroy()
+            return "break"
+
+        # Ширину задає найширший стан: лічильники в рядках, найбільші числа й попередження.
+        # Тоді вікно не «стрибає», коли вмикають «свою кількість» чи міняють числа.
+        most = COPIES_MAX * len(printable)
+        layout_mode(each=True)
+        summary.configure(text=f"{tabs_text(len(printable))} · {labels_text(most)}", style="Strong.TLabel")
+        primary.configure(text=f"Друкувати {labels_text(most, 'acc')}")
+        strip.arm(most, footer.line)
+        self._lock_width(window)
+        strip.pack_forget()
+
+        window.bind("<Return>", submit)
+        window.bind("<KP_Enter>", submit)
+        layout_mode()
+        refresh()
+        focus = first_stepper() if ask else None
+        self._show_dialog(window, focus=focus.entry if focus else primary)
+        if focus is not None:
+            focus.select_all()
+        current = next((row for row in rows if row["var"].get()), None)
+        if current is not None:
+            see(current["frame"])  # поточна вкладка позначена — показати її, навіть якщо вона внизу списку
+        self.wait_window(window)
+        if result.get("chosen"):
+            self._print_documents(result["chosen"])
+
+    def _print_documents(self, chosen):
+        """Друк вибраних вкладок: [(вкладка, копій), …]. Великий тираж уже підтверджено у вікні вибору."""
+        items, overflow = [], []
         try:
-            for doc in documents:
+            for doc, copies in chosen:
                 layout = self._layout_data(doc=doc)
                 for element in layout["elements"]:
                     if (element.get("visible", True) and element["type"] == "image"
                             and not os.path.isfile(element["path"])):
                         raise FileNotFoundError(f"«{self._doc_title(doc)}»: не знайдено {element['path']}")
-                if self._outside_elements(layout["elements"]):
+                if self._outside_elements(layout["elements"], *self._doc_size(doc)):
                     overflow.append(self._doc_title(doc))
-                layouts.append(self._print_ready_layout(layout))
+                items.append({"name": self._doc_title(doc), "copies": int(copies),
+                              "layout": self._print_ready_layout(layout)})
         except Exception as exc:
             messagebox.showerror("Друк", f"Не вдалося підготувати вкладки:\n{exc}")
             return
         if not self._confirm_outside(overflow, lead="Елементи виходять за межі наліпки у вкладках:"):
             return
-        self._stage_history(copies=copies, labels=len(layouts) * copies,
-                            note=f"вкладок: {len(documents)}")
-        self.print_button.configure(state="disabled")
-        self.printing_active = True
-        self.status_var.set(f"Друк вкладок: 0 із {len(layouts) * copies}")
-        threading.Thread(
-            target=self._batch_print_worker,
-            args=(layouts, printer, copies, self.connection_var.get(), self.network_ip_var.get().strip()),
-            daemon=True,
-        ).start()
+        first = chosen[0][0]
+        names = [item["name"] for item in items]
+        single = len(items) == 1
+        detail = size_text(*self._doc_size(first)) if single else ", ".join(names)
+        if len(detail) > 60:
+            detail = detail[:58].rstrip(", ") + "…"
+        self._start_job({
+            "kind": "single" if single else "tabs",
+            "title": names[0] if single else tabs_text(len(items)),
+            "detail": detail,
+            "note": "" if single else f"вкладок: {len(items)}",
+            "history_title": names[0],
+            "items": items,
+            "thumbnail": self._thumb_image(self._layout_data(doc=first)),
+            "source": self._history_source(first),
+        })
 
     # ---- Вкладка «Фото»: чорно-біле для друку -----------------------------------------------
 
@@ -2958,21 +3505,28 @@ class LabelDesigner(tk.Tk):
         )
         style.configure("TSeparator", background=border)
 
-        def flat_button(name, padding, bg, fg, hover, pressed, font=(UI_FONT, 10), border_color=None):
+        def flat_button(name, padding, bg, fg, hover, pressed, font=(UI_FONT, 10), border_color=None,
+                        relief="flat"):
             border_color = border_color or bg
+            filled = name.startswith(("Accent", "Primary"))
+            solid = filled or name.startswith(("Warn", "SegOn"))
+            disabled_bg = c["accent_disabled"] if filled else bg
             style.configure(
                 name, padding=padding, width=0, background=bg, foreground=fg, font=font,
                 bordercolor=border_color, lightcolor=bg, darkcolor=bg, focusthickness=0,
-                relief="flat", anchor="center",
+                relief=relief, anchor="center",
             )
+            if solid:
+                # Пунктирна рамка фокуса на залитій кнопці виглядає як дефект — фарбуємо її в колір кнопки.
+                style.configure(name, focuscolor=bg)
+                style.map(name, focuscolor=[("disabled", disabled_bg), ("pressed", pressed), ("active", hover)])
             style.map(
                 name,
-                background=[("disabled", c["accent_disabled"] if name.startswith("Accent") else bg),
-                            ("pressed", pressed), ("active", hover)],
+                background=[("disabled", disabled_bg), ("pressed", pressed), ("active", hover)],
                 lightcolor=[("pressed", pressed), ("active", hover)],
                 darkcolor=[("pressed", pressed), ("active", hover)],
-                bordercolor=[("active", hover if name.startswith("Accent") else accent)],
-                foreground=[("disabled", c["accent_text"] if name.startswith("Accent") else c["muted"])],
+                bordercolor=[("active", hover if solid else accent)],
+                foreground=[("disabled", c["accent_text"] if filled else c["muted"])],
             )
 
         flat_button("TButton", (10, 5), soft, c["text"], c["accent_soft"], c["pressed"], border_color=border)
@@ -2991,6 +3545,28 @@ class LabelDesigner(tk.Tk):
                     c["accent_pressed"], font=(UI_FONT, 10, "bold"))
         flat_button("Mini.TButton", (7, 1), c["status"], c["text"], c["accent_soft"], c["pressed"],
                     font=(UI_FONT, 9))
+        # Вікна друку: лічильник «− N +», швидкі числа, головна й «обережна» кнопки.
+        warn = c["checking"]
+        # Малий лічильник — «обведені» кнопки: їх видно і на білому, і на сірому тлі (рядок під курсором).
+        flat_button("Step.TButton", (2, 1), c["field"], c["text"], c["accent_soft"], c["pressed"],
+                    font=(UI_FONT, 11, "bold"), border_color=border, relief="raised")
+        flat_button("StepBig.TButton", (4, 2), soft, c["text"], c["accent_soft"], c["pressed"],
+                    font=(UI_FONT, 17, "bold"), border_color=border)
+        flat_button("Chip.TButton", (10, 3), soft, c["text"], c["accent_soft"], c["pressed"],
+                    font=(UI_FONT, 9, "bold"), border_color=soft)
+        flat_button("ChipOn.TButton", (10, 3), c["accent_soft"], accent, c["accent_soft"], c["pressed"],
+                    font=(UI_FONT, 9, "bold"), border_color=accent)
+        flat_button("Primary.TButton", (18, 8), accent, c["accent_text"], c["accent_hover"],
+                    c["accent_pressed"], font=(UI_FONT, 10, "bold"))
+        flat_button("Ghost.TButton", (14, 8), panel, c["text"], soft, c["pressed"], border_color=border)
+        flat_button("Warn.TButton", (18, 8), warn, readable_text(warn), mix_colors(warn, c["text"], 0.16),
+                    mix_colors(warn, c["text"], 0.28), font=(UI_FONT, 10, "bold"))
+        flat_button("Link.TButton", (6, 1), panel, accent, c["accent_soft"], c["pressed"],
+                    font=(UI_FONT, 9, "bold"))
+        style.configure("Soft.TFrame", background=soft)
+        style.configure("Section.TLabel", font=(UI_FONT, 10, "bold"))
+        style.configure("Strong.TLabel", font=(UI_FONT, 10, "bold"))
+        style.configure("WarnText.TLabel", foreground=warn, font=(UI_FONT, 9, "bold"))
         style.configure(
             "Status.TCheckbutton", background=c["status"], foreground=c["text"], font=(UI_FONT, 9),
             indicatorbackground=c["field"], indicatorforeground=accent, focusthickness=0,
@@ -3119,13 +3695,14 @@ class LabelDesigner(tk.Tk):
         except Exception:
             pass
 
-    def _apply_title_bar_theme(self):
-        """Windows 10/11: темний заголовок вікна для темних тем."""
+    def _apply_title_bar_theme(self, window=None):
+        """Windows 10/11: темний заголовок вікна (головного чи діалогу) для темних тем."""
         if os.name != "nt":
             return
+        window = window or self
         try:
-            self.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            window.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
             dark = ctypes.c_int(1 if COLORS["dark"] else 0)
             for attribute in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (нові / старі збірки)
                 if ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -3155,6 +3732,15 @@ class LabelDesigner(tk.Tk):
             except tk.TclError:
                 pass
         self.theme_widgets = alive
+        # Намальовані власноруч віджети (перемикачі тощо) перемальовують себе самі.
+        hooks = []
+        for hook in self.theme_hooks:
+            try:
+                if hook() is not False:
+                    hooks.append(hook)
+            except tk.TclError:
+                pass
+        self.theme_hooks = hooks
         for combo in self.comboboxes:
             try:
                 popdown = self.tk.call("ttk::combobox::PopdownWindow", combo)
@@ -3172,6 +3758,10 @@ class LabelDesigner(tk.Tk):
         self._refresh_icons()
         self._refresh_logos()
         self._apply_title_bar_theme()
+        settings = self.__dict__.get("settings_window")
+        if settings is not None:
+            self._apply_title_bar_theme(settings)
+        self._refresh_repeat_widgets()
         state, text = getattr(self, "connection_state", ("checking", "Перевірка підключення…"))
         self._set_connection_status(state, text)
         self._center_canvas()
@@ -3341,8 +3931,19 @@ class LabelDesigner(tk.Tk):
 
         menu = cascade("Друк")
         menu.add_command(label="Друкувати поточну вкладку", accelerator="Ctrl+P", command=self._print_layout)
+        menu.add_command(label="Повторити останній друк", accelerator="Ctrl+Shift+P",
+                         command=self._repeat_last_print)
         menu.add_command(label="Друк кількох вкладок…", command=self._print_tabs_dialog)
         menu.add_command(label="Серійний друк із CSV…", command=self._batch_print_csv)
+        menu.add_separator()
+        menu.add_radiobutton(label="Кількість — наперед, у полі «×»", value="fixed",
+                             variable=self.ask_copies_var, command=self._copies_mode_changed)
+        menu.add_radiobutton(label="Кількість — питати після «Друкувати»", value="ask",
+                             variable=self.ask_copies_var, command=self._copies_mode_changed)
+        menu.add_checkbutton(label="Своя кількість для кожної вкладки", variable=self.per_tab_copies_var,
+                             command=self._per_tab_changed)
+        menu.add_checkbutton(label="Перепитувати перед великим тиражем", variable=self.big_run_var,
+                             command=self._big_run_changed)
 
         menu = cascade("Налаштування")
         menu.add_command(label="Налаштування програми…", command=self._open_settings)
@@ -3462,6 +4063,7 @@ class LabelDesigner(tk.Tk):
         ("Правий клік", "меню дій для вибраного"),
         ("Ctrl+T · Ctrl+W · Ctrl+Tab", "нова · закрити · наступна вкладка"),
         ("Ctrl+O · Ctrl+S · Ctrl+P", "відкрити · зберегти · друк"),
+        ("Ctrl+Shift+P", "повторити останній друк (ті самі наліпки й кількість)"),
     )
 
     def _show_shortcuts(self, _event=None):
@@ -3507,37 +4109,428 @@ class LabelDesigner(tk.Tk):
         window.focus_force()
         return "break"
 
-    # ---- Версія та оновлення з GitHub ---------------------------------------------------
+    # ---- Кількість наліпок: режими й налаштування -------------------------------------------
+
+    COPIES_MODE_HINTS = {
+        "fixed": "Число «×» біля кнопки «Друкувати» задаєте наперед —\nдрук іде одразу, в один клік.",
+        "ask": "Після кожного натискання «Друкувати» відкриється віконце,\nде вписуєте кількість. Поле «×» біля кнопки ховається.",
+    }
 
     def _copies_mode_changed(self):
         self.ask_copies = self.ask_copies_var.get() == "ask"
         self._apply_copies_mode()
         self._save_size_presets()
+        self.status_var.set("Кількість — у віконці після «Друкувати»" if self.ask_copies
+                            else "Кількість — наперед, у полі «×»")
 
     def _apply_copies_mode(self):
-        state = ["disabled"] if self.ask_copies else ["!disabled"]
-        for widget in getattr(self, "copies_widgets", []):
-            try:
-                widget.state(state)
-            except tk.TclError:
-                pass
+        """«Питати при друку» ховає поле кількості, а кнопки друку отримують «…» — далі буде віконце."""
+        ask = bool(self.ask_copies)
+        box = self.__dict__.get("toolbar_copies_box")
+        button = self.__dict__.get("toolbar_print_button")
+        if box is not None and button is not None:
+            if ask:
+                box.pack_forget()
+            elif not box.winfo_manager():
+                box.pack(side="right", padx=(2, 0), after=button)
+            button.configure(text="Друкувати…" if ask else "Друкувати")
+        widgets = self.__dict__.get("panel_copies_widgets")
+        if widgets:
+            label, spinbox, hint = widgets
+            for widget in (label, spinbox):
+                if ask:
+                    widget.grid_remove()
+                else:
+                    widget.grid()
+            if ask:
+                hint.grid()
+            else:
+                hint.grid_remove()
+        print_button = self.__dict__.get("print_button")
+        if print_button is not None:
+            print_button.configure(text="ДРУКУВАТИ…" if ask else "ДРУКУВАТИ")
 
-    def _ask_copies(self, title="Друк", parent=None, total_hint=""):
-        """Кількість копій: з поля або, в режимі «питати», вручну після кожного натискання друку."""
-        if not self.ask_copies:
+    def _per_tab_changed(self):
+        self.per_tab_copies = bool(self.per_tab_copies_var.get())
+        self._save_size_presets()
+
+    def _big_run_changed(self):
+        self.big_run_confirm = bool(self.big_run_var.get())
+        self._save_size_presets()
+        stepper = self.__dict__.get("big_run_stepper")
+        if stepper is not None:
+            try:
+                stepper.set_enabled(self.big_run_confirm)
+            except tk.TclError:
+                self.big_run_stepper = None
+
+    def _big_run_threshold_changed(self, value):
+        self.big_run_threshold = max(1, min(BIG_RUN_MAX, int(value)))
+        self._save_size_presets()
+
+    def _big_run(self, total):
+        """Чи це «великий тираж», про який треба перепитати."""
+        return bool(self.big_run_confirm) and int(total) > int(self.big_run_threshold)
+
+    # ---- Власноруч намальовані елементи: перемикач, кольорові іконки --------------------------
+
+    def _switch_photo(self, on, hover):
+        cache = self.__dict__.setdefault("switch_photos", {})
+        key = (self.theme_name, bool(on), bool(hover))
+        photo = cache.get(key)
+        if photo is None:
+            photo = ImageTk.PhotoImage(render_switch(bool(on), COLORS, hover))
+            cache[key] = photo
+        return photo
+
+    def _color_icon(self, name, color, size):
+        cache = self.__dict__.setdefault("color_icons", {})
+        key = (name, color, size)
+        photo = cache.get(key)
+        if photo is None:
+            photo = ImageTk.PhotoImage(render_icon(name, color, size))
+            cache[key] = photo
+        return photo
+
+    def _switch(self, parent, variable, command=None, bg="panel"):
+        """Перемикач «увімкнено / вимкнено» замість прапорця. Клік, пробіл чи Enter — перемкнути."""
+        label = tk.Label(parent, borderwidth=0, highlightthickness=1, takefocus=1, cursor="hand2")
+        hover = [False]
+
+        def paint(*_args):
+            try:
+                label.configure(image=self._switch_photo(variable.get(), hover[0]), bg=COLORS[bg],
+                                activebackground=COLORS[bg], highlightbackground=COLORS[bg],
+                                highlightcolor=COLORS["accent"])
+            except tk.TclError:
+                return False
+            return True
+
+        def toggle(_event=None):
+            variable.set(not bool(variable.get()))
+            if command:
+                command()
+            return "break"
+
+        def set_hover(value):
+            hover[0] = value
+            paint()
+
+        label.bind("<Button-1>", toggle)
+        label.bind("<space>", toggle)
+        label.bind("<Return>", toggle)
+        label.bind("<Enter>", lambda _event: set_hover(True))
+        label.bind("<Leave>", lambda _event: set_hover(False))
+        trace = variable.trace_add("write", paint)
+
+        def forget(_event=None):
+            try:
+                variable.trace_remove("write", trace)
+            except (tk.TclError, ValueError):
+                pass
+            if paint in self.theme_hooks:
+                self.theme_hooks.remove(paint)
+
+        label.bind("<Destroy>", forget, add="+")
+        self.theme_hooks.append(paint)
+        label.toggle = toggle
+        label.set_hover = set_hover
+        paint()
+        return label
+
+    def _switch_row(self, parent, text, variable, command=None, hint=None, pady=(0, 0)):
+        """Рядок налаштувань: назва (і підказка) ліворуч, перемикач праворуч. Клік по назві теж перемикає."""
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=pady)
+        switch = self._switch(row, variable, command)
+        switch.pack(side="right", anchor="n", padx=(18, 0))
+        title = ttk.Label(row, text=text, cursor="hand2")
+        title.pack(anchor="w")
+        title.bind("<Button-1>", switch.toggle)
+        title.bind("<Enter>", lambda _event: switch.set_hover(True))
+        title.bind("<Leave>", lambda _event: switch.set_hover(False))
+        if hint:
+            ttk.Label(row, text=hint, style="Hint.TLabel", justify="left").pack(anchor="w", pady=(2, 0))
+        return row
+
+    def _warn_soft(self):
+        """М'яке жовте тло для попереджень у кольорах поточної теми."""
+        return mix_colors(COLORS["panel"], COLORS["checking"], 0.2 if COLORS["dark"] else 0.13)
+
+    # ---- Діалоги друку: заготовка ---------------------------------------------------------------
+
+    def _dialog(self, title, parent=None):
+        """Порожнє вікно в кольорах теми; показати — _show_dialog. Esc закриває."""
+        parent = parent or self
+        window = tk.Toplevel(parent)
+        window.withdraw()
+        window.title(title)
+        window.transient(parent)
+        window.resizable(False, False)
+        window.configure(bg=COLORS["panel"])
+        window.bind("<Escape>", lambda _event: window.destroy())
+        return window
+
+    def _show_dialog(self, window, parent=None, focus=None):
+        """Поставити діалог посередині над вікном, зробити модальним і віддати фокус."""
+        parent = parent or self
+        window.update_idletasks()
+        min_width, min_height = window.minsize()
+        width, height = max(window.winfo_reqwidth(), min_width), max(window.winfo_reqheight(), min_height)
+        x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - height) // 3
+        y = min(max(0, y), max(0, window.winfo_screenheight() - height - 60))
+        window.geometry(f"+{max(0, x)}+{y}")
+        window.deiconify()
+        self._apply_title_bar_theme(window)
+        window.lift()
+        try:
+            window.grab_set()
+        except tk.TclError:
+            window.after(60, lambda: self._grab_quietly(window))
+        (focus or window).focus_force()
+
+    @staticmethod
+    def _grab_quietly(window):
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass
+
+    def _dialog_head(self, window, caption, title, meta="", image=None, tone="accent"):
+        """Кольорова «шапка» діалогу: мініатюра, підпис дрібними літерами, заголовок і деталі."""
+        bg = COLORS["accent_soft"] if tone == "accent" else self._warn_soft()
+        caption_color = COLORS["accent"] if tone == "accent" else COLORS["checking"]
+        head = tk.Frame(window, bg=bg, padx=22, pady=16)
+        head.pack(fill="x")
+        if image is not None:
+            photo = image if isinstance(image, ImageTk.PhotoImage) else ImageTk.PhotoImage(image)
+            picture = tk.Label(head, image=photo, bg=bg, borderwidth=0)
+            picture.image = photo
+            picture.pack(side="left", padx=(0, 14))
+        texts = tk.Frame(head, bg=bg)
+        texts.pack(side="left", fill="x", expand=True)
+        tk.Label(texts, text=caption.upper(), bg=bg, fg=caption_color, font=(UI_FONT, 8, "bold"),
+                 anchor="w").pack(fill="x")
+        tk.Label(texts, text=title, bg=bg, fg=COLORS["text"], font=(UI_FONT, 13, "bold"), anchor="w",
+                 justify="left", wraplength=300).pack(fill="x", pady=(1, 0))
+        if meta:
+            tk.Label(texts, text=meta, bg=bg, fg=COLORS["muted"], font=(UI_FONT, 9), anchor="w",
+                     justify="left", wraplength=300).pack(fill="x", pady=(2, 0))
+        return head
+
+    def _dialog_footer(self, window):
+        """Нижній ряд кнопок під тонкою лінією. footer.line — сама лінія (над нею вставляють смужки)."""
+        line = tk.Frame(window, height=1, bg=COLORS["border"])
+        line.pack(fill="x")
+        footer = ttk.Frame(window, padding=(22, 12, 22, 14))
+        footer.pack(fill="x")
+        footer.line = line
+        return footer
+
+    def _warn_strip(self, parent):
+        """Жовта смужка «Великий тираж», спершу схована.
+
+        strip.arm(total, before) — показати над віджетом before, strip.pack_forget() — сховати.
+        """
+        bg = self._warn_soft()
+        strip = tk.Frame(parent, bg=bg)
+        tk.Frame(strip, bg=COLORS["checking"], width=4).pack(side="left", fill="y")
+        tk.Label(strip, image=self._color_icon("warn", COLORS["checking"], 20), bg=bg).pack(
+            side="left", anchor="n", padx=(14, 10), pady=11
+        )
+        texts = tk.Frame(strip, bg=bg)
+        texts.pack(side="left", fill="x", expand=True, padx=(0, 18), pady=9)
+        title = tk.Label(texts, bg=bg, fg=COLORS["checking"], font=(UI_FONT, 10, "bold"), anchor="w",
+                         justify="left")
+        title.pack(fill="x")
+        text = tk.Label(texts, bg=bg, fg=COLORS["text"], font=(UI_FONT, 9), anchor="w", justify="left")
+        text.pack(fill="x")
+
+        def arm(total, before):
+            title.configure(text=f"Великий тираж: {labels_text(total)}")
+            text.configure(text=f"Це більше ніж {self.big_run_threshold}. Натисніть ще раз, щоб підтвердити,\n"
+                                "або змініть кількість.")
+            strip.pack(fill="x", before=before)
+
+        strip.arm = arm
+        return strip
+
+    @staticmethod
+    def _lock_width(window):
+        """Щоб вікно не «стрибало» вшир, коли міняються числа: найменша ширина — поточна.
+
+        Викликати, коли у вікні тимчасово показано найширший варіант вмісту.
+        """
+        window.update_idletasks()
+        window.minsize(window.winfo_reqwidth(), 1)
+
+    def _thumb_image(self, layout):
+        """Мініатюра макета для вікон друку (або None, якщо не вийшло)."""
+        try:
+            width = float(layout.get("label_width_mm") or LABEL_WIDTH_MM)
+            height = float(layout.get("label_height_mm") or LABEL_HEIGHT_MM)
+            pixels = 240 if width >= height else max(60, round(240 * width / max(1.0, height)))
+            return self._layout_thumbnail(layout, width_px=pixels)
+        except Exception:
+            return None
+
+    def _stack_photo(self, thumbs, layers=1, box=(120, 80)):
+        """Мініатюра «стосом» як PhotoImage (None, якщо мініатюр немає)."""
+        thumbs = [thumb for thumb in thumbs if thumb is not None]
+        if not thumbs:
+            return None
+        return ImageTk.PhotoImage(render_label_stack(thumbs, layers, box, dark=COLORS["dark"]))
+
+    # ---- «Скільки копій?» і «Великий тираж» -------------------------------------------------------
+
+    def _copies_dialog(self, heading, title, meta="", preview=None, question="Скільки копій?", initial=1,
+                       multiplier=1, basis="", parent=None):
+        """Віконце «Скільки копій?»: великий лічильник, швидкі числа, підсумок.
+
+        Великий тираж підтверджується тут же: перше натискання показує попередження, друге — друкує.
+        multiplier — на скільки множиться кількість (рядки CSV, вкладки, набір), basis — як це назвати.
+        Повертає кількість або None, якщо скасували.
+        """
+        window = self._dialog(heading, parent)
+        result = {"value": None}
+        self._dialog_head(window, heading, title, meta, preview)
+        body = ttk.Frame(window, padding=(22, 18, 22, 14))
+        body.pack(fill="x")
+        ttk.Label(body, text=question, style="Section.TLabel").pack()
+        stepper = Stepper(body, value=initial, big=True)
+        stepper.pack(pady=(10, 12))
+        chips_row = ttk.Frame(body)
+        chips_row.pack()
+        chips = {}
+        for value in QUICK_COPIES:
+            chip = ttk.Button(chips_row, text=str(value), style="Chip.TButton", takefocus=0,
+                              command=lambda v=value: (stepper.set(v), stepper.focus_entry()))
+            chip.pack(side="left", padx=2)
+            chips[value] = chip
+        total_label = ttk.Label(body, style="Hint.TLabel", anchor="center", justify="center")
+        total_label.pack(pady=(12, 0))
+        strip = self._warn_strip(window)
+        footer = self._dialog_footer(window)
+        primary = ttk.Button(footer, style="Primary.TButton")
+        primary.pack(side="right")
+        cancel = ttk.Button(footer, text="Скасувати", style="Ghost.TButton", command=window.destroy)
+        cancel.pack(side="right", padx=(0, 8))
+        cancel.bind("<Return>", lambda _event: (window.destroy(), "break")[1])
+        armed = {"total": None}
+
+        def amount():
+            return stepper.get() * multiplier
+
+        def show_total(count, total):
+            if multiplier > 1:
+                total_label.configure(text=f"{basis} × {count} = {labels_text(total)}")
+            else:
+                total_label.configure(text=f"Разом: {labels_text(total)}")
+
+        def refresh(_value=None):
+            count, total = stepper.get(), amount()
+            for value, chip in chips.items():
+                chip.configure(style="ChipOn.TButton" if value == count else "Chip.TButton")
+            show_total(count, total)
+            total_label.configure(style="WarnText.TLabel" if self._big_run(total) else "Hint.TLabel")
+            if armed["total"] is not None and armed["total"] != total:
+                armed["total"] = None
+                strip.pack_forget()
+            if armed["total"] is None:
+                primary.configure(text=f"Друкувати {labels_text(total, 'acc')}", style="Primary.TButton")
+
+        def submit(_event=None):
+            total = amount()
+            if self._big_run(total) and armed["total"] != total:
+                armed["total"] = total
+                strip.arm(total, footer.line)
+                primary.configure(text=f"Так, друкувати {total}", style="Warn.TButton")
+                return "break"
+            result["value"] = stepper.get()
+            window.destroy()
+            return "break"
+
+        # Ширину задає найширший стан (найбільше число й попередження) — потім вікно не «стрибає».
+        most = COPIES_MAX * multiplier
+        show_total(COPIES_MAX, most)
+        primary.configure(text=f"Друкувати {labels_text(most, 'acc')}")
+        strip.arm(most, footer.line)
+        self._lock_width(window)
+        strip.pack_forget()
+
+        stepper.command = refresh
+        primary.configure(command=submit)
+        window.bind("<Return>", submit)
+        window.bind("<KP_Enter>", submit)
+        refresh()
+        self._show_dialog(window, parent, focus=stepper.entry)
+        stepper.select_all()
+        self.wait_window(window)
+        return result["value"]
+
+    def _ask_copies(self, heading, title, meta="", preview=None, question="Скільки копій?", multiplier=1,
+                    basis="", always=False, initial=None):
+        """Кількість для друку: (кількість, вже_підтверджено). Кількість None — друк скасували.
+
+        «Задавати заздалегідь» — число з поля «×», без вікна (якщо не always).
+        «Питати при друку» — віконце, і великий тираж підтверджується прямо в ньому.
+        preview — функція, що малює мініатюру, лише коли вікно справді відкривається.
+        """
+        if not self.ask_copies and not always:
             try:
                 copies = int(self.copies_var.get())
             except (ValueError, tk.TclError):
                 copies = 0
-            if not 1 <= copies <= 99:
-                messagebox.showerror(title, "Кількість копій має бути від 1 до 99", parent=parent or self)
-                return None
-            return copies
-        prompt = "Скільки копій надрукувати? (1–99)"
-        if total_hint:
-            prompt = f"{total_hint}\n\n{prompt}"
-        return simpledialog.askinteger(title, prompt, parent=parent or self,
-                                       initialvalue=1, minvalue=1, maxvalue=99)
+            if not 1 <= copies <= COPIES_MAX:
+                messagebox.showerror(heading, f"Кількість копій має бути від 1 до {COPIES_MAX}")
+                return None, False
+            return copies, False
+        if initial is None:
+            initial = 1 if self.ask_copies else self._int_var(self.copies_var, 1, 1, COPIES_MAX)
+        image = preview() if callable(preview) else preview
+        return self._copies_dialog(heading, title, meta, image, question, initial, multiplier, basis), True
+
+    def _confirm_big_run(self, total, detail="", parent=None):
+        """Великий тираж — перепитати перед друком. True: друкувати далі."""
+        if not self._big_run(total):
+            return True
+        window = self._dialog("Великий тираж", parent)
+        result = {"ok": False}
+        icon = ImageTk.PhotoImage(render_icon("warn", COLORS["checking"], 46))
+        self._dialog_head(window, "Перевірка перед друком", "Великий тираж",
+                          f"Наліпок більше ніж {self.big_run_threshold} — тому перепитую.", icon, tone="warn")
+        body = ttk.Frame(window, padding=(22, 14, 22, 14))
+        body.pack(fill="x")
+        number = ttk.Frame(body)
+        number.pack(anchor="w")
+        tk.Label(number, text=str(total), font=(UI_FONT, 30, "bold"), fg=COLORS["checking"],
+                 bg=COLORS["panel"]).pack(side="left")
+        tk.Label(number, text=plural(total, "наліпка", "наліпки", "наліпок"), font=(UI_FONT, 13, "bold"),
+                 fg=COLORS["text"], bg=COLORS["panel"]).pack(side="left", anchor="s", padx=(8, 0), pady=(0, 9))
+        if detail:
+            ttk.Label(body, text=detail, style="Hint.TLabel", justify="left", wraplength=380).pack(anchor="w")
+        ttk.Label(body, text="Поріг або саме попередження — ⚙ → «Кількість наліпок».",
+                  style="Hint.TLabel").pack(anchor="w", pady=(10, 0))
+        footer = self._dialog_footer(window)
+
+        def confirm(_event=None):
+            result["ok"] = True
+            window.destroy()
+            return "break"
+
+        yes = ttk.Button(footer, text=f"Так, друкувати {total}", style="Warn.TButton", command=confirm)
+        yes.pack(side="right")
+        no = ttk.Button(footer, text="Скасувати", style="Ghost.TButton", command=window.destroy)
+        no.pack(side="right", padx=(0, 8))
+        no.bind("<Return>", lambda _event: (window.destroy(), "break")[1])
+        window.bind("<Return>", confirm)
+        window.bind("<KP_Enter>", confirm)
+        self._show_dialog(window, parent, focus=yes)
+        self.wait_window(window)
+        return result["ok"]
+
+    # ---- Версія та оновлення з GitHub ---------------------------------------------------
 
     def _toggle_auto_update(self):
         self.update_auto_check = bool(self.update_auto_var.get())
@@ -3873,90 +4866,119 @@ class LabelDesigner(tk.Tk):
         window.title("Налаштування")
         window.transient(self)
         window.resizable(False, False)
-        window.configure(bg=COLORS["panel"])
+        self._themed(window, bg="panel")
         shell = ttk.Frame(window)
         shell.pack(fill="both", expand=True)
-        scroller = tk.Canvas(shell, highlightthickness=0, bg=COLORS["panel"])
+        scroller = self._themed(tk.Canvas(shell, highlightthickness=0), bg="panel")
         scroll_bar = ttk.Scrollbar(shell, orient="vertical", command=scroller.yview)
         scroller.configure(yscrollcommand=scroll_bar.set)
         scroller.pack(side="left", fill="both", expand=True)
         body = ttk.Frame(scroller, padding=(18, 14, 18, 14))
         body_window = scroller.create_window(0, 0, window=body, anchor="nw")
 
-        guides = ttk.LabelFrame(body, text="Напрямні поверх елементів", padding=10)
+        guides = ttk.LabelFrame(body, text="Напрямні поверх елементів", padding=12)
         guides.pack(fill="x")
-        ttk.Checkbutton(guides, text="Вертикальні лінії", variable=self.guides_v_var,
-                        command=self._guides_changed).pack(anchor="w")
-        ttk.Checkbutton(guides, text="Горизонтальні лінії", variable=self.guides_h_var,
-                        command=self._guides_changed).pack(anchor="w")
+        self._switch_row(guides, "Вертикальні лінії", self.guides_v_var, self._guides_changed)
+        self._switch_row(guides, "Горизонтальні лінії", self.guides_h_var, self._guides_changed, pady=(8, 0))
         steps = ttk.Frame(guides)
-        steps.pack(fill="x", pady=(6, 0))
+        steps.pack(fill="x", pady=(10, 0))
         ttk.Label(steps, text="Ділити наліпку на").pack(side="left")
-        ttk.Spinbox(steps, from_=2, to=10, width=4, textvariable=self.guide_steps_var,
-                    command=self._guides_changed).pack(side="left", padx=6)
+        Stepper(steps, value=self.guide_steps, low=2, high=10,
+                command=lambda value: (self.guide_steps_var.set(value), self._guides_changed())).pack(
+            side="left", padx=8
+        )
         ttk.Label(steps, text="частин").pack(side="left")
-        ttk.Checkbutton(guides, text="Прилипати до напрямних", variable=self.snap_guides_var,
-                        command=self._snap_guides_changed).pack(anchor="w", pady=(6, 0))
+        self._switch_row(guides, "Прилипати до напрямних", self.snap_guides_var, self._snap_guides_changed,
+                         pady=(10, 0))
         ttk.Label(guides, text="2 — лінія по центру, 3 — на третинах. Лінії видно поверх тексту\n"
                                "і фото, але вони не друкуються. З прилипанням елемент\n"
                                "сам стає рівно на лінію, коли підтягнути його близько.",
                   style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
 
-        canvas_box = ttk.LabelFrame(body, text="Робоча площина", padding=10)
-        canvas_box.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(canvas_box, text="Авторозмір: вписувати наліпку у вікно",
-                        variable=self.auto_fit_var,
-                        command=self._auto_fit_changed).pack(anchor="w")
-        ttk.Label(canvas_box, text="Наліпка сама займає все вікно і міняє масштаб разом із ним.\n"
-                                   "Пропорції зберігаються — нічого не розтягується, просто\n"
-                                   "стає максимально великим. На друк не впливає зовсім.\n"
-                                   "Щойно задасте масштаб вручну (− + чи меню) — вимкнеться.",
-                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
-        ttk.Separator(canvas_box, orient="horizontal").pack(fill="x", pady=8)
-        ttk.Checkbutton(canvas_box, text="Лінійки по краях", variable=self.rulers_var,
-                        command=self._rulers_changed).pack(anchor="w")
-        ttk.Label(canvas_box, text="Шкала в міліметрах зверху і зліва від наліпки,\n"
-                                   "з позначкою, де зараз курсор.",
+        canvas_box = ttk.LabelFrame(body, text="Робоча площина", padding=12)
+        canvas_box.pack(fill="x", pady=(12, 0))
+        self._switch_row(canvas_box, "Авторозмір: вписувати наліпку у вікно", self.auto_fit_var,
+                         self._auto_fit_changed,
+                         hint="Наліпка сама займає все вікно і міняє масштаб разом із ним.\n"
+                              "Пропорції зберігаються — нічого не розтягується, просто\n"
+                              "стає максимально великим. На друк не впливає зовсім.\n"
+                              "Щойно задасте масштаб вручну (− + чи меню) — вимкнеться.")
+        ttk.Separator(canvas_box, orient="horizontal").pack(fill="x", pady=10)
+        self._switch_row(canvas_box, "Лінійки по краях", self.rulers_var, self._rulers_changed,
+                         hint="Шкала в міліметрах зверху і зліва від наліпки,\n"
+                              "з позначкою, де зараз курсор.")
+
+        print_box = ttk.LabelFrame(body, text="Друк", padding=12)
+        print_box.pack(fill="x", pady=(12, 0))
+        self._switch_row(print_box, "Попереджати про вихід за межі наліпки", self.warn_outside_var,
+                         self._warn_outside_changed,
+                         hint="Перед друком перевіряє, чи все вміщається. Якщо щось\n"
+                              "вилазить за край — спитає, бо принтер це обріже.")
+
+        copies_box = ttk.LabelFrame(body, text="Кількість наліпок", padding=12)
+        copies_box.pack(fill="x", pady=(12, 0))
+        ttk.Label(copies_box, text="Коли задавати кількість").pack(anchor="w")
+        segments = ttk.Frame(copies_box)
+        segments.pack(fill="x", pady=(6, 0))
+        mode_buttons = {}
+        for value, text in (("fixed", "Заздалегідь"), ("ask", "Після «Друкувати»")):
+            button = ttk.Button(segments, text=text, takefocus=0,
+                                command=lambda v=value: (self.ask_copies_var.set(v), self._copies_mode_changed()))
+            button.pack(side="left", fill="x", expand=True)
+            mode_buttons[value] = button
+        mode_hint = ttk.Label(copies_box, style="Hint.TLabel", justify="left")
+        mode_hint.pack(anchor="w", pady=(6, 0))
+
+        def paint_mode(*_args):
+            try:
+                current = self.ask_copies_var.get()
+                for value, button in mode_buttons.items():
+                    button.configure(style="SegOn.TButton" if value == current else "Seg.TButton")
+                mode_hint.configure(text=self.COPIES_MODE_HINTS.get(current, ""))
+            except tk.TclError:
+                pass
+
+        mode_trace = self.ask_copies_var.trace_add("write", paint_mode)
+        paint_mode()
+        ttk.Separator(copies_box, orient="horizontal").pack(fill="x", pady=10)
+        self._switch_row(copies_box, "Своя кількість для кожної вкладки", self.per_tab_copies_var,
+                         self._per_tab_changed,
+                         hint="У вікні «Друк кількох вкладок» біля кожної вкладки —\n"
+                              "власне число. Вимкнено — одне число на всі.")
+        ttk.Separator(copies_box, orient="horizontal").pack(fill="x", pady=10)
+        self._switch_row(copies_box, "Підтверджувати великий тираж", self.big_run_var, self._big_run_changed)
+        threshold = ttk.Frame(copies_box)
+        threshold.pack(fill="x", pady=(8, 0))
+        ttk.Label(threshold, text="Перепитати, якщо наліпок більше ніж").pack(side="left")
+        self.big_run_stepper = Stepper(threshold, value=self.big_run_threshold, low=1, high=BIG_RUN_MAX,
+                                       command=self._big_run_threshold_changed)
+        self.big_run_stepper.pack(side="left", padx=(8, 0))
+        self.big_run_stepper.set_enabled(self.big_run_confirm)
+        ttk.Label(copies_box, text="Рахуються всі наліпки за раз: копії × вкладки чи рядки CSV.\n"
+                                   "Рятує від зайвого нуля — 50 замість 5.",
                   style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
 
-        print_box = ttk.LabelFrame(body, text="Друк", padding=10)
-        print_box.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(print_box, text="Попереджати про вихід за межі наліпки",
-                        variable=self.warn_outside_var,
-                        command=self._warn_outside_changed).pack(anchor="w")
-        ttk.Label(print_box, text="Перед друком перевіряє, чи все вміщається. Якщо щось\n"
-                                  "вилазить за край — спитає, бо принтер це обріже.",
-                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
-
-        copies_box = ttk.LabelFrame(body, text="Кількість наліпок", padding=10)
-        copies_box.pack(fill="x", pady=(10, 0))
-        ttk.Radiobutton(copies_box, text="Задавати заздалегідь (поле «×» біля кнопки друку)",
-                        value="fixed", variable=self.ask_copies_var,
-                        command=self._copies_mode_changed).pack(anchor="w")
-        ttk.Radiobutton(copies_box, text="Питати кількість після кожного натискання «Друкувати»",
-                        value="ask", variable=self.ask_copies_var,
-                        command=self._copies_mode_changed).pack(anchor="w", pady=(4, 0))
-
-        history = ttk.LabelFrame(body, text="Історія друку", padding=10)
-        history.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(history, text="Зберігати історію друку", variable=self.history_on_var,
-                        command=self._history_settings_changed).pack(anchor="w")
+        history = ttk.LabelFrame(body, text="Історія друку", padding=12)
+        history.pack(fill="x", pady=(12, 0))
+        self._switch_row(history, "Зберігати історію друку", self.history_on_var, self._history_settings_changed)
         limit_row = ttk.Frame(history)
-        limit_row.pack(fill="x", pady=(6, 0))
+        limit_row.pack(fill="x", pady=(8, 0))
         ttk.Label(limit_row, text="Скільки друків зберігати").pack(side="left")
-        ttk.Spinbox(limit_row, from_=1, to=PRINT_HISTORY_MAX, width=4,
-                    textvariable=self.history_limit_var,
-                    command=self._history_settings_changed).pack(side="left", padx=6)
+        # live=False: зайві записи стираються, тож застосовуємо число лише коли його «прийняли».
+        Stepper(limit_row, value=self.history_limit, low=1, high=PRINT_HISTORY_MAX, live=False,
+                command=lambda value: (self.history_limit_var.set(value), self._history_settings_changed())).pack(
+            side="left", padx=8
+        )
         ttk.Label(history, text="Один друк — один запис, скільки б копій чи рядків CSV\n"
                                "не пішло на принтер за раз. Записи на вкладці «Історія».",
                   style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
         ttk.Button(history, text="Очистити історію", command=self._clear_history,
                    style="Tool.TButton").pack(anchor="w", pady=(8, 0))
 
-        updates = ttk.LabelFrame(body, text="Оновлення", padding=10)
-        updates.pack(fill="x", pady=(10, 0))
-        ttk.Checkbutton(updates, text="Перевіряти оновлення при запуску", variable=self.update_auto_var,
-                        command=self._toggle_auto_update).pack(anchor="w")
+        updates = ttk.LabelFrame(body, text="Оновлення", padding=12)
+        updates.pack(fill="x", pady=(12, 0))
+        self._switch_row(updates, "Перевіряти оновлення при запуску", self.update_auto_var,
+                         self._toggle_auto_update)
         row = ttk.Frame(updates)
         row.pack(fill="x", pady=(8, 0))
         ttk.Label(row, text=f"Версія {APP_VERSION}", style="Hint.TLabel").pack(side="left")
@@ -3972,6 +4994,11 @@ class LabelDesigner(tk.Tk):
             if self.__dict__.get("settings_window") is not window:
                 return
             self.settings_window = None
+            self.big_run_stepper = None
+            try:
+                self.ask_copies_var.trace_remove("write", mode_trace)
+            except (tk.TclError, ValueError):
+                pass
             for sequence in self.__dict__.pop("settings_wheel", ()) or ():
                 try:
                     self.unbind_all(sequence)
@@ -4006,6 +5033,7 @@ class LabelDesigner(tk.Tk):
         y = self.winfo_rooty() + (self.winfo_height() - height) // 4
         y = min(max(0, y), max(0, screen - height - 40))
         window.geometry(f"+{max(0, x)}+{y}")
+        self._apply_title_bar_theme(window)
         window.focus_force()
         return "break"
 
@@ -4210,20 +5238,28 @@ class LabelDesigner(tk.Tk):
                 continue
         return ImageOps.expand(image, border=1, fill="#c9d2dc")
 
-    def _stage_history(self, copies, labels, note=""):
+    def _history_source(self, doc=None):
+        """Макет із вбудованими картинками — для історії друку (None, якщо історію вимкнено)."""
+        if not self.history_enabled:
+            return None
+        try:
+            return self._layout_data(embed_images=True, doc=doc)
+        except Exception:
+            return None
+
+    def _stage_history(self, job):
         """Запам'ятати, що саме пішло на принтер. Запишемо, якщо друк вдасться."""
         self.pending_history = None
-        if not self.history_enabled:
+        if not self.history_enabled or not job.get("source"):
             return
-        try:
-            payload = self._layout_data(embed_images=True)
-            thumbnail = self._layout_thumbnail(self._layout_data())
-        except Exception:
+        thumbnail = self._job_thumbnail(job)
+        if thumbnail is None:
             return
         self.pending_history = {
-            "title": self._doc_title(self.doc) if self.doc else APP_NAME,
-            "copies": int(copies), "labels": int(labels), "note": note,
-            "payload": payload, "thumbnail": thumbnail,
+            "title": job.get("history_title") or job.get("title") or APP_NAME,
+            "copies": int(job["items"][0]["copies"]), "labels": self._job_total(job),
+            "note": job.get("history_note", job.get("note", "")),
+            "payload": job["source"], "thumbnail": thumbnail,
         }
 
     def _commit_history(self):
@@ -4266,6 +5302,36 @@ class LabelDesigner(tk.Tk):
         return "  ·  ".join(part for part in parts if part)
 
     def _build_history_tab(self, tab):
+        # Картка «Останній друк» з кнопкою повтору — найчастіша дія з історією.
+        card = self._themed(tk.Frame(tab, padx=12, pady=10, highlightthickness=1),
+                            bg="soft", highlightbackground="border", highlightcolor="border")
+        card.pack(fill="x", pady=(0, 12))
+        top = self._themed(tk.Frame(card), bg="soft")
+        top.pack(fill="x")
+        self._themed(tk.Label(top, text="ОСТАННІЙ ДРУК", font=(UI_FONT, 7, "bold")),
+                     bg="soft", fg="accent").pack(side="left")
+        time_label = self._themed(tk.Label(top, font=(UI_FONT, 8)), bg="soft", fg="muted")
+        time_label.pack(side="right")
+        middle = self._themed(tk.Frame(card), bg="soft")
+        middle.pack(fill="x", pady=(6, 10))
+        picture = self._themed(tk.Label(middle, borderwidth=0), bg="soft")
+        picture.pack(side="left", padx=(0, 10))
+        texts = self._themed(tk.Frame(middle), bg="soft")
+        texts.pack(side="left", fill="x", expand=True)
+        title = self._themed(tk.Label(texts, font=(UI_FONT, 10, "bold"), anchor="w", justify="left",
+                                      wraplength=190), bg="soft", fg="text")
+        title.pack(fill="x")
+        detail = self._themed(tk.Label(texts, font=(UI_FONT, 9), anchor="w", justify="left", wraplength=190),
+                              bg="soft", fg="muted")
+        detail.pack(fill="x", pady=(2, 0))
+        button = ttk.Button(card, text="  Повторити останній друк", style="AccentSmall.TButton",
+                            compound="left", command=self._repeat_last_print)
+        button.pack(fill="x")
+        ToolTip(button, "Те саме, що пішло на принтер минулого разу,\nі стільки ж копій (Ctrl+Shift+P)")
+        self.repeat_card_button = button
+        self.repeat_card = {"title": title, "detail": detail, "time": time_label, "picture": picture,
+                            "button": button}
+
         self.history_hint = ttk.Label(tab, style="Hint.TLabel", wraplength=310, justify="left")
         self.history_hint.pack(anchor="w", pady=(0, 6))
         self.history_list = tk.Listbox(
@@ -4488,20 +5554,28 @@ class LabelDesigner(tk.Tk):
         self.history_limit_var = tk.IntVar(value=self.history_limit)
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
         self.ask_copies_var = tk.StringVar(value="ask" if self.ask_copies else "fixed")
-        self.copies_widgets = []
+        self.per_tab_copies_var = tk.BooleanVar(value=self.per_tab_copies)
+        self.big_run_var = tk.BooleanVar(value=self.big_run_confirm)
         self._build_header()
 
         # ---- Панель інструментів (один рядок) --------------------------------------------
         toolbar = ttk.Frame(self, padding=(8, 6, 8, 6))
         toolbar.pack(side="top", fill="x")
-        self._tool_button(toolbar, "Друкувати", self._print_layout, "Друкувати поточну вкладку (Ctrl+P)",
-                          style="AccentSmall.TButton", side="right", padx=(4, 0))
-        copies = ttk.Spinbox(toolbar, from_=1, to=99, textvariable=self.copies_var, width=3, justify="center")
-        copies.pack(side="right", padx=(2, 0))
+        self.toolbar_print_button = self._tool_button(
+            toolbar, "Друкувати", self._print_layout, "Друкувати поточну вкладку (Ctrl+P)",
+            style="AccentSmall.TButton", side="right", padx=(4, 0),
+        )
+        # Поле «× N»; у режимі «питати при друку» ховається (див. _apply_copies_mode).
+        self.toolbar_copies_box = ttk.Frame(toolbar)
+        self.toolbar_copies_box.pack(side="right", padx=(2, 0))
+        ttk.Label(self.toolbar_copies_box, text="×", style="Hint.TLabel").pack(side="left")
+        copies = ttk.Spinbox(self.toolbar_copies_box, from_=1, to=COPIES_MAX, textvariable=self.copies_var,
+                             width=3, justify="center")
+        copies.pack(side="left", padx=(2, 0))
         ToolTip(copies, "Кількість копій")
-        times = ttk.Label(toolbar, text="×", style="Hint.TLabel")
-        times.pack(side="right")
-        self.copies_widgets.append(copies)
+        self.repeat_tool_button = self._icon_button(toolbar, "repeat", self._repeat_last_print, side="right",
+                                                    size=20, padx=(0, 4))
+        self.repeat_tool_tip = ToolTip(self.repeat_tool_button, "Повторити останній друк (Ctrl+Shift+P)")
         self._separator(toolbar, side="right")
         self._tool_button(toolbar, "⚙", self._open_size_presets_dialog, "Власні розміри наліпок",
                           side="right")
@@ -4943,33 +6017,46 @@ class LabelDesigner(tk.Tk):
         ttk.Label(job, textvariable=self.size_status_var, style="Hint.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 6)
         )
-        ttk.Label(job, text="Кількість копій").grid(row=1, column=0, sticky="w")
-        job_copies = ttk.Spinbox(job, from_=1, to=99, textvariable=self.copies_var, width=8)
+        copies_label = ttk.Label(job, text="Кількість копій")
+        copies_label.grid(row=1, column=0, sticky="w")
+        job_copies = ttk.Spinbox(job, from_=1, to=COPIES_MAX, textvariable=self.copies_var, width=8)
         job_copies.grid(row=1, column=1, sticky="e")
-        self.copies_widgets.append(job_copies)
-        self.after_idle(self._apply_copies_mode)
+        ask_hint = ttk.Label(job, text="Кількість спитаю після натискання «Друкувати»", style="Hint.TLabel")
+        ask_hint.grid(row=1, column=0, columnspan=2, sticky="w")
+        self.panel_copies_widgets = (copies_label, job_copies, ask_hint)
+        # «ДРУКУВАТИ» і поруч «Повторити»; нижче в один ряд — кілька вкладок і CSV (вкладка не виходить за екран).
+        actions = ttk.Frame(job)
+        actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         self.print_button = ttk.Button(
-            job,
+            actions,
             text="ДРУКУВАТИ",
             command=self._print_layout,
             state="disabled",
             style="Accent.TButton",
         )
-        self.print_button.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
-        ttk.Button(job, text="Друк кількох вкладок…", command=self._print_tabs_dialog).grid(
-            row=3, column=0, columnspan=2, sticky="ew", pady=(7, 0)
+        self.print_button.pack(side="left", fill="both", expand=True)
+        self.repeat_panel_button = self._icon_button(
+            actions, "repeat", self._repeat_last_print, pack=False, text=" Повторити", style="TButton", size=16,
         )
-        ttk.Button(
-            job,
-            text="Серійний друк CSV…",
-            command=self._batch_print_csv,
-        ).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.repeat_panel_button.pack(side="left", fill="y", padx=(6, 0))
+        self.repeat_panel_tip = ToolTip(self.repeat_panel_button, "Повторити останній друк (Ctrl+Shift+P)")
+        more = ttk.Frame(job)
+        more.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        more.columnconfigure((0, 1), weight=1, uniform="more")
+        tabs_button = ttk.Button(more, text="Кілька вкладок…", command=self._print_tabs_dialog)
+        tabs_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
+        ToolTip(tabs_button, "Друк кількох вкладок одним заходом:\nпозначити потрібні й задати кількість")
+        csv_button = ttk.Button(more, text="Серійний CSV…", command=self._batch_print_csv)
+        csv_button.grid(row=0, column=1, sticky="ew", padx=(3, 0))
+        ToolTip(csv_button, "Серійний друк із CSV-таблиці:\nодна наліпка на кожен рядок")
         ttk.Label(
             job,
             text="У тексті, QR або штрихкоді використовуйте поля {serial}, {name} тощо",
             wraplength=310,
             style="Hint.TLabel",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self._apply_copies_mode()
+        self._refresh_repeat_widgets()
         job.columnconfigure(0, weight=1)
         job.columnconfigure(1, weight=1)
 
@@ -5230,7 +6317,7 @@ class LabelDesigner(tk.Tk):
             "n": self._new_tab,
             "t": self._new_tab,
             "w": self._close_tab,
-            "p": self._print_layout,
+            "p": self._repeat_last_print if shift else self._print_layout,
             "o": self._load_layout,
             "s": self._save_layout_as if shift else self._save_layout,
             "r": (lambda: self._rotate_selected(-90)) if shift else (lambda: self._rotate_selected(90)),
@@ -6318,9 +7405,11 @@ class LabelDesigner(tk.Tk):
             return f"Code128: {str(element.get('code_value', ''))[:24]}"
         return Path(str(element.get("path", "зображення"))).name
 
-    def _outside_elements(self, elements):
+    def _outside_elements(self, elements, width_mm=None, height_mm=None):
         """Назви елементів, що вилазять за край наліпки — принтер їх обріже."""
         tolerance = 0.1
+        label_width = LABEL_WIDTH_MM if width_mm is None else float(width_mm)
+        label_height = LABEL_HEIGHT_MM if height_mm is None else float(height_mm)
         names = []
         for element in elements:
             if not element.get("visible", True):
@@ -6328,8 +7417,8 @@ class LabelDesigner(tk.Tk):
             width, height = self._element_extent_mm(element)
             x, y = float(element.get("x", 0)), float(element.get("y", 0))
             if (x < -tolerance or y < -tolerance
-                    or x + width > LABEL_WIDTH_MM + tolerance
-                    or y + height > LABEL_HEIGHT_MM + tolerance):
+                    or x + width > label_width + tolerance
+                    or y + height > label_height + tolerance):
                 names.append(self._short_name(element))
         return names
 
@@ -7639,6 +8728,14 @@ class LabelDesigner(tk.Tk):
             self.update_auto_check = data["update_check"]
         if isinstance(data.get("ask_copies"), bool):
             self.ask_copies = data["ask_copies"]
+        if isinstance(data.get("per_tab_copies"), bool):
+            self.per_tab_copies = data["per_tab_copies"]
+        if isinstance(data.get("big_run_confirm"), bool):
+            self.big_run_confirm = data["big_run_confirm"]
+        try:
+            self.big_run_threshold = max(1, min(BIG_RUN_MAX, int(data["big_run_threshold"])))
+        except (KeyError, TypeError, ValueError):
+            pass
         for key, attribute in (("history_on", "history_enabled"),
                                ("guides_v", "guides_vertical"),
                                ("guides_h", "guides_horizontal"),
@@ -7675,6 +8772,9 @@ class LabelDesigner(tk.Tk):
             "version": APP_VERSION,
             "update_check": bool(getattr(self, "update_auto_check", True)),
             "ask_copies": bool(getattr(self, "ask_copies", False)),
+            "per_tab_copies": bool(getattr(self, "per_tab_copies", False)),
+            "big_run_confirm": bool(getattr(self, "big_run_confirm", True)),
+            "big_run_threshold": int(getattr(self, "big_run_threshold", BIG_RUN_DEFAULT)),
             "history_on": bool(getattr(self, "history_enabled", True)),
             "history_limit": int(getattr(self, "history_limit", PRINT_HISTORY_DEFAULT)),
             "guides_v": bool(getattr(self, "guides_vertical", False)),
@@ -8552,12 +9652,7 @@ if ($queue) {{
         if not self.elements:
             messagebox.showwarning("Серійний друк", "Макет порожній")
             return
-        printer = self.printer_var.get().strip()
-        if not printer or not self.connection_ok:
-            messagebox.showwarning(
-                "Серійний друк",
-                "Спочатку дочекайтеся зеленого індикатора підключення принтера.",
-            )
+        if not self._printer_ready("Серійний друк"):
             return
         path = filedialog.askopenfilename(
             title="Виберіть CSV-таблицю",
@@ -8589,9 +9684,13 @@ if ($queue) {{
             return
 
         layouts = []
+        first_rows = []
         try:
             for row in rows:
-                layouts.append(self._print_ready_layout(self._layout_for_data_row(row)))
+                layout = self._layout_for_data_row(row)
+                if len(first_rows) < 3:
+                    first_rows.append(layout)
+                layouts.append(self._print_ready_layout(layout))
         except Exception as exc:
             messagebox.showerror("Серійний друк", f"Не вдалося сформувати етикетки:\n{exc}")
             return
@@ -8599,24 +9698,25 @@ if ($queue) {{
         if not self._confirm_outside(self._outside_elements(self.elements), title="Серійний друк"):
             return
 
-        copies = self._ask_copies("Серійний друк", total_hint=f"Рядків у CSV: {len(layouts)}. Копій кожного рядка:")
+        count = len(layouts)
+        name = Path(path).name
+        detail = f"{rows_text(count)} · {size_text(LABEL_WIDTH_MM, LABEL_HEIGHT_MM)}"
+        # Вікно з підсумком тут завжди: видно, скільки рядків і скільки всього наліпок вийде.
+        copies, _confirmed = self._ask_copies(
+            "Серійний друк", name, detail, question="Копій кожного рядка",
+            preview=lambda: self._stack_photo([self._thumb_image(layout) for layout in first_rows], count),
+            multiplier=count, basis=rows_text(count), always=True,
+        )
         if copies is None:
             return
-        total = len(layouts) * copies
-        if not messagebox.askyesno(
-            "Серійний друк",
-            f"Знайдено рядків: {len(layouts)}. Буде надруковано етикеток: {total}. Продовжити?",
-        ):
-            return
-        self._stage_history(copies=copies, labels=total, note=f"CSV, рядків: {len(layouts)}")
-        self.print_button.configure(state="disabled")
-        self.printing_active = True
-        self.status_var.set(f"Серійний друк: 0 із {total}")
-        threading.Thread(
-            target=self._batch_print_worker,
-            args=(layouts, printer, copies, self.connection_var.get(), self.network_ip_var.get().strip()),
-            daemon=True,
-        ).start()
+        self._start_job({
+            "kind": "csv", "title": name, "detail": detail, "note": f"CSV, рядків: {count}",
+            "history_title": self._doc_title(self.doc),
+            "items": [{"name": f"рядок {index}", "copies": copies, "layout": layout}
+                      for index, layout in enumerate(layouts, start=1)],
+            "thumbnail": self._thumb_image(self._layout_data()),
+            "source": self._history_source(),
+        })
 
     def _print_ready_layout(self, layout):
         """Копія макета, де оброблені зображення замінено готовими PNG під роздільність принтера.
@@ -8649,34 +9749,365 @@ if ($queue) {{
             element["path"] = str(target)
         return layout
 
-    def _batch_print_worker(self, layouts, printer, copies, mode, ip):
-        completed_count = 0
-        for layout in layouts:
-            ok, message = self._print_worker(layout, printer, copies, mode, ip, notify=False)
+    # ---- Друк як «завдання»: одна чи кілька наліпок, у кожної своя кількість ------------------
+    # job = {kind: single|tabs|csv, title, detail, note, history_title,
+    #        items: [{name, copies, layout (готовий до друку)}], thumbnail, source (для історії)}
+
+    @staticmethod
+    def _job_total(job):
+        return sum(int(item["copies"]) for item in job["items"])
+
+    @staticmethod
+    def _job_label(job):
+        return {"tabs": "Друк вкладок", "csv": "Серійний друк"}.get(job.get("kind"), "Друк")
+
+    def _job_summary(self, job):
+        """Коротко, що це був за друк: «Без назви 1 · 50 × 30 мм · 3 наліпки»."""
+        return " · ".join(part for part in (self._job_caption(job), labels_text(self._job_total(job))) if part)
+
+    @staticmethod
+    def _job_caption(job):
+        """Що друкували, без кількості: «Без назви 1 · 50 × 30 мм»."""
+        return " · ".join(part for part in (job.get("title", ""), job.get("detail", "")) if part)
+
+    def _printer_ready(self, title="Друк", parent=None):
+        """Принтер вибрано, він на зв'язку й не зайнятий; інакше — пояснити, чому друку не буде."""
+        parent = parent or self
+        if self.printing_active:
+            messagebox.showinfo(title, "Зачекайте — попередній друк ще йде.", parent=parent)
+            return False
+        if not self.printer_var.get().strip():
+            messagebox.showwarning(title, "Виберіть принтер", parent=parent)
+            return False
+        if not self.connection_ok:
+            messagebox.showwarning(
+                title, "Принтер не підтвердив реальне підключення. Перевірте червоний індикатор.", parent=parent
+            )
+            self._schedule_connection_check()
+            return False
+        return True
+
+    def _start_job(self, job):
+        """Надіслати на принтер підготовлений друк."""
+        printer = self.printer_var.get().strip()
+        mode, ip = self.connection_var.get(), self.network_ip_var.get().strip()
+        self.pending_job = job
+        self._stage_history(job)
+        self.printing_active = True
+        self.print_button.configure(state="disabled")
+        self._refresh_repeat_widgets()
+        if len(job["items"]) > 1:
+            self.status_var.set(f"{self._job_label(job)}: 0 із {self._job_total(job)}")
+        else:
+            self.status_var.set("Надсилання на принтер…")
+        threading.Thread(target=self._job_worker, args=(job, printer, mode, ip), daemon=True).start()
+
+    def _job_worker(self, job, printer, mode, ip):
+        items = job["items"]
+        total = sum(int(item["copies"]) for item in items)
+        label = self._job_label(job)
+        done = 0
+        for item in items:
+            ok, message = self._print_worker(item["layout"], printer, int(item["copies"]), mode, ip, notify=False)
             if not ok:
                 self.after(0, self._print_done, False, message)
                 return
-            completed_count += copies
-            self.after(0, self.status_var.set, f"Серійний друк: {completed_count} із {len(layouts) * copies}")
-        self.after(0, self._print_done, True, f"Серійний друк завершено. Надруковано: {completed_count}")
+            done += int(item["copies"])
+            if len(items) > 1:
+                self.after(0, self.status_var.set, f"{label}: {done} із {total}")
+        if len(items) == 1:
+            message = f"Надруковано {labels_text(done, 'acc')}"
+        else:
+            message = f"{label}: надруковано {labels_text(done, 'acc')}"
+        self.after(0, self._print_done, True, message)
+
+    # ---- Останній друк: зберігається на диск, щоб повторити його будь-коли --------------------
+
+    LAST_JOB_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff")
+
+    def _last_job_dir(self):
+        folder = self.data_dir / "last_print"
+        (folder / "files").mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def _job_thumbnail(self, job):
+        """Мініатюра друку: з пам'яті або з диска (для збереженого минулого разу)."""
+        if job.get("thumbnail") is not None:
+            return job["thumbnail"]
+        path = job.get("thumbnail_path")
+        if path:
+            try:
+                with Image.open(path) as image:
+                    job["thumbnail"] = image.convert("RGB")
+                return job["thumbnail"]
+            except Exception:
+                pass
+        return None
+
+    def _commit_last_job(self):
+        job, self.pending_job = self.pending_job, None
+        if not job:
+            return
+        job = dict(job)
+        job["time"] = time.strftime("%d.%m %H:%M")
+        job.pop("history_note", None)
+        try:
+            job = self._save_last_job(job)
+        except Exception:
+            pass  # повторити однаково можна — поки програма відкрита, файли на місці
+        self.last_job = job
+
+    def _save_last_job(self, job):
+        """Покласти останній друк на диск: макети й копії всіх картинок — повтор працюватиме й завтра."""
+        folder = self._last_job_dir()
+        files = folder / "files"
+        keep = set()
+        copied = {}  # той самий файл у сотні рядків CSV — читати й копіювати лише раз
+        stored_items, live_items = [], []
+        for item in job["items"]:
+            layout = copy.deepcopy(item["layout"])
+            layout["elements"] = [element for element in layout.get("elements", [])
+                                  if element.get("visible", True)]
+            live = copy.deepcopy(layout)
+            for stored, current in zip(layout["elements"], live["elements"]):
+                if stored.get("type") != "image":
+                    continue
+                source = str(stored["path"])
+                name = copied.get(source)
+                if name is None:
+                    data = Path(source).read_bytes()
+                    suffix = Path(source).suffix.lower()
+                    if suffix not in self.LAST_JOB_IMAGE_EXTS:
+                        suffix = ".png"
+                    name = hashlib.sha256(data).hexdigest()[:32] + suffix
+                    target = files / name
+                    if not target.is_file() or target.stat().st_size != len(data):
+                        target.write_bytes(data)
+                    copied[source] = name
+                keep.add(name)
+                stored["path"] = name
+                current["path"] = str(files / name)
+            entry = {"name": item.get("name", ""), "copies": int(item["copies"])}
+            stored_items.append(dict(entry, layout=layout))
+            live_items.append(dict(entry, layout=live))
+        payload = {key: job.get(key, "") for key in ("kind", "title", "detail", "note", "history_title", "time")}
+        payload.update(version=1, items=stored_items, source=job.get("source"))
+        temp = folder / "job.json.tmp"
+        temp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp, folder / "job.json")
+        thumbnail = job.get("thumbnail")
+        if thumbnail is not None:
+            thumbnail.save(folder / "thumb.png", "PNG")
+        for path in files.iterdir():
+            if path.name not in keep:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        job = dict(job)
+        job["items"] = live_items
+        job["thumbnail_path"] = folder / "thumb.png"
+        return job
+
+    def _load_last_job(self):
+        folder = self.data_dir / "last_print"
+        try:
+            data = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+            items = []
+            for item in data["items"]:
+                layout = item["layout"]
+                for element in layout.get("elements", []):
+                    if element.get("type") == "image":
+                        path = folder / "files" / Path(str(element.get("path", ""))).name
+                        if not path.is_file():
+                            return None
+                        element["path"] = str(path)
+                items.append({"name": str(item.get("name", "")), "copies": max(1, int(item["copies"])),
+                              "layout": layout})
+        except Exception:
+            return None
+        if not items:
+            return None
+        job = {key: str(data.get(key) or "") for key in ("kind", "title", "detail", "note", "history_title", "time")}
+        job.update(items=items, thumbnail=None, thumbnail_path=folder / "thumb.png",
+                   source=data.get("source") if isinstance(data.get("source"), dict) else None)
+        return job
+
+    def _repeat_last_print(self, _event=None):
+        """«Повторити останній друк»: ті самі наліпки, що пішли на принтер минулого разу, і та сама кількість."""
+        job = self.last_job
+        if not job:
+            messagebox.showinfo("Повтор друку", "Ще нічого не друкували — повторювати нема чого.\n\n"
+                                                "Після першого друку ця кнопка надрукує те саме ще раз.")
+            return "break"
+        if not self._printer_ready("Повтор друку"):
+            return "break"
+        items = copy.deepcopy(job["items"])
+        for item in items:
+            for element in item["layout"].get("elements", []):
+                if element.get("type") == "image" and not os.path.isfile(element.get("path", "")):
+                    messagebox.showerror("Повтор друку", "Файли останнього друку зникли з диска — повторити не "
+                                                         "вийде.\nНадрукуйте наліпку звичайним способом.")
+                    return "break"
+        total = sum(item["copies"] for item in items)
+        thumbnail = self._job_thumbnail(job)
+        if self.ask_copies:
+            # Режим «питати при друку»: віконце з минулою кількістю — Enter, і друкується.
+            meta = " · ".join(part for part in (job.get("detail"), f"востаннє {job['time']}" if job.get("time")
+                                                else "") if part)
+            image = self._stack_photo([thumbnail], total)
+            if len({item["copies"] for item in items}) == 1:
+                if len(items) == 1:
+                    question, basis = "Скільки копій?", ""
+                elif job.get("kind") == "csv":
+                    question, basis = "Копій кожного рядка", rows_text(len(items))
+                else:
+                    question, basis = "Копій кожної вкладки", tabs_text(len(items))
+                value = self._copies_dialog("Повтор друку", job.get("title", ""), meta, image, question,
+                                            items[0]["copies"], len(items), basis)
+                if value is None:
+                    return "break"
+                for item in items:
+                    item["copies"] = value
+            else:
+                # Вкладки з різною кількістю: повторюємо весь набір потрібну кількість разів.
+                times = self._copies_dialog("Повтор друку", job.get("title", ""), meta, image,
+                                            "Скільки разів повторити набір?", 1, total,
+                                            f"набір із {labels_text(total, 'gen')}")
+                if times is None:
+                    return "break"
+                for item in items:
+                    item["copies"] *= times
+        elif not self._confirm_big_run(total, self._job_summary(job)):
+            return "break"
+        repeat = dict(job)
+        repeat["items"] = items
+        repeat["thumbnail"] = thumbnail
+        repeat["history_note"] = ", ".join(part for part in (job.get("note"), "повтор") if part)
+        self._start_job(repeat)
+        return "break"
+
+    def _refresh_repeat_widgets(self):
+        """Кнопки «Повторити останній друк»: увімкнені, лише коли є що повторити, з підказкою — що саме."""
+        job = self.last_job
+        enabled = bool(job) and not self.printing_active
+        summary = self._job_summary(job) if job else ""
+        tip = "Повторити останній друк (Ctrl+Shift+P)"
+        if job:
+            tip += f"\n{summary}" + (f"\nвостаннє {job['time']}" if job.get("time") else "")
+        else:
+            tip += "\nЩе нічого не друкували"
+        for name in ("repeat_tool_button", "repeat_panel_button", "repeat_card_button"):
+            button = self.__dict__.get(name)
+            if button is not None:
+                try:
+                    button.state(["!disabled"] if enabled else ["disabled"])
+                except tk.TclError:
+                    pass
+        for name in ("repeat_tool_tip", "repeat_panel_tip"):
+            hint = self.__dict__.get(name)
+            if hint is not None:
+                hint.text = tip
+        card = self.__dict__.get("repeat_card")
+        if card is None:
+            return
+        try:
+            if job:
+                thumbnail = self._job_thumbnail(job)
+                photo = self._stack_photo([thumbnail], self._job_total(job), box=(84, 56)) if thumbnail else None
+                card["title"].configure(text=job.get("title") or "Без назви")
+                card["detail"].configure(text=" · ".join(part for part in (
+                    job.get("detail"), labels_text(self._job_total(job))) if part))
+                card["time"].configure(text=job.get("time", ""))
+            else:
+                photo = self._color_icon("stack", COLORS["muted"], 44)
+                card["title"].configure(text="Ще нічого не друкували")
+                card["detail"].configure(text="Після першого друку тут з’явиться\nкнопка повтору — в один клік.")
+                card["time"].configure(text="")
+            card["picture"].configure(image=photo or "")
+            card["picture"].image = photo
+            card["button"].configure(image=self._color_icon("repeat", COLORS["accent_text"], 16))
+        except tk.TclError:
+            pass
+
+    def _toast(self, title, text="", action=None, action_text=None, timeout=4500):
+        """Ненав'язливе повідомлення внизу праворуч: саме зникає, під курсором — чекає."""
+        old = self.__dict__.get("toast_window")
+        if old is not None:
+            try:
+                old.destroy()
+            except tk.TclError:
+                pass
+        toast = tk.Toplevel(self)
+        self.toast_window = toast
+        toast.withdraw()
+        toast.wm_overrideredirect(True)
+        toast.transient(self)
+        panel = COLORS["panel"]
+        frame = tk.Frame(toast, bg=panel, highlightthickness=1, highlightbackground=COLORS["border"])
+        frame.pack(fill="both", expand=True)
+        tk.Frame(frame, bg=COLORS["ok"], width=4).pack(side="left", fill="y")
+        tk.Label(frame, image=self._color_icon("ok", COLORS["ok"], 22), bg=panel).pack(
+            side="left", anchor="n", padx=(14, 10), pady=13
+        )
+        texts = tk.Frame(frame, bg=panel)
+        texts.pack(side="left", fill="both", expand=True, pady=10)
+        tk.Label(texts, text=title, bg=panel, fg=COLORS["text"], font=(UI_FONT, 10, "bold"), anchor="w",
+                 justify="left").pack(fill="x")
+        if text:
+            tk.Label(texts, text=text, bg=panel, fg=COLORS["muted"], font=(UI_FONT, 9), anchor="w",
+                     justify="left", wraplength=260).pack(fill="x", pady=(1, 0))
+        buttons = tk.Frame(frame, bg=panel)
+        buttons.pack(side="right", fill="y", padx=(10, 8), pady=8)
+        close = tk.Label(buttons, text="✕", bg=panel, fg=COLORS["muted"], font=(UI_FONT, 10), cursor="hand2")
+        close.pack(side="top", anchor="e")
+        if action is not None:
+            def run_action():
+                toast.destroy()
+                action()
+
+            ttk.Button(buttons, text=action_text or "Ще раз", style="Link.TButton", command=run_action,
+                       takefocus=0).pack(side="bottom", anchor="e", pady=(6, 0))
+        state = {"job": None}
+
+        def hide(_event=None):
+            try:
+                toast.destroy()
+            except tk.TclError:
+                pass
+
+        def schedule():
+            state["job"] = toast.after(timeout, hide)
+
+        def hold(_event=None):
+            if state["job"]:
+                toast.after_cancel(state["job"])
+                state["job"] = None
+
+        close.bind("<Button-1>", hide)
+        toast.bind("<Enter>", hold)
+        toast.bind("<Leave>", lambda _event: schedule() if state["job"] is None else None)
+        toast.update_idletasks()
+        width = max(320, toast.winfo_reqwidth())
+        height = toast.winfo_reqheight()
+        # У правому нижньому куті робочої області — не затуляє бічну панель із кнопками.
+        area = self.__dict__.get("canvas_view")
+        if area is not None and area.winfo_width() >= width + 40:
+            x = area.winfo_rootx() + area.winfo_width() - width - 16
+            y = area.winfo_rooty() + area.winfo_height() - height - 16
+        else:
+            x = self.winfo_rootx() + self.winfo_width() - width - 18
+            y = self.winfo_rooty() + self.winfo_height() - height - 44
+        toast.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+        toast.deiconify()
+        toast.lift()
+        schedule()
 
     def _print_layout(self):
         if not self.elements:
             messagebox.showwarning("Друк", "Макет порожній")
             return
-        printer = self.printer_var.get().strip()
-        if not printer:
-            messagebox.showwarning("Друк", "Виберіть принтер")
-            return
-        if not self.connection_ok:
-            messagebox.showwarning(
-                "Друк",
-                "Принтер не підтвердив реальне підключення. Перевірте червоний індикатор.",
-            )
-            self._schedule_connection_check()
-            return
-        copies = self._ask_copies("Друк")
-        if copies is None:
+        if not self._printer_ready("Друк"):
             return
         for element in self.elements:
             if not element.get("visible", True):
@@ -8694,17 +10125,20 @@ if ($queue) {{
             messagebox.showerror("Друк", f"Не вдалося підготувати зображення:\n{exc}")
             return
 
-        self._stage_history(copies=copies, labels=copies)
-        self.print_button.configure(state="disabled")
-        self.printing_active = True
-        self.status_var.set("Надсилання на принтер…")
-        mode = self.connection_var.get()
-        ip = self.network_ip_var.get().strip()
-        threading.Thread(
-            target=self._print_worker,
-            args=(layout, printer, copies, mode, ip),
-            daemon=True,
-        ).start()
+        title = self._doc_title(self.doc)
+        size = size_text(LABEL_WIDTH_MM, LABEL_HEIGHT_MM)
+        thumbnail = self._thumb_image(self._layout_data())
+        copies, confirmed = self._ask_copies("Друк", title, size,
+                                             preview=lambda: self._stack_photo([thumbnail], 2))
+        if copies is None:
+            return
+        if not confirmed and not self._confirm_big_run(copies, f"«{title}» · {size}"):
+            return
+        self._start_job({
+            "kind": "single", "title": title, "detail": size, "note": "", "history_title": title,
+            "items": [{"name": title, "copies": copies, "layout": layout}],
+            "thumbnail": thumbnail, "source": self._history_source(),
+        })
 
     def _print_worker(self, layout, printer, copies, mode, ip, notify=True):
         temp_path = None
@@ -8832,16 +10266,20 @@ try {
         self.printing_active = False
         if success:
             self._commit_history()
+            self._commit_last_job()
         else:
             self.pending_history = None
+            self.pending_job = None
         self.print_button.configure(state="normal" if self.connection_ok else "disabled")
+        self._refresh_repeat_widgets()
         self.status_var.set(message)
         if success:
-            messagebox.showinfo("Друк", message)
+            job = self.last_job
+            self._toast(message, self._job_caption(job) if job else "",
+                        action=self._repeat_last_print if job else None, action_text="↻ Ще раз")
         else:
             messagebox.showerror("Помилка друку", message)
         self._schedule_connection_check()
-
 
 if __name__ == "__main__":
     LabelDesigner().mainloop()
