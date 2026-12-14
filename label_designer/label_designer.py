@@ -89,8 +89,42 @@ BUILTIN_SIZE_PRESETS = (
 )
 ZOOM_LEVELS = ("50%", "75%", "100%", "125%", "150%", "200%", "300%")
 UI_FONT = "Segoe UI"
+MONO_FONT = "Consolas" if os.name == "nt" else "DejaVu Sans Mono"
 APP_NAME = "Xprinter Label Studio"
 THEMES = {
+    # Тестовий дизайн «Майстерня»: вмикається в налаштуваннях, а не з меню тем.
+    "workshop": {
+        "title": "Майстерня",
+        "hidden": True,
+        "dark": True,
+        "panel": "#12151c",
+        "header": "#0b0d12",
+        "soft": "#1b1f29",
+        "border": "#262b38",
+        "text": "#e8eaf0",
+        "muted": "#8a93a6",
+        "field": "#0c0e13",
+        "accent": "#ff6a3d",
+        "accent_hover": "#ff8359",
+        "accent_pressed": "#e8582d",
+        "accent_soft": "#2d1c17",
+        "accent_text": "#1a0b05",
+        "accent_disabled": "#5c3426",
+        "pressed": "#3b2620",
+        "workspace": "#0f1218",
+        "shadow": "#000000",
+        "glow": ("#14110f", "#1a1410", "#221811", "#2d1d13"),
+        "status": "#0b0d12",
+        "ok": "#3ddc97",
+        "error": "#ff5c5c",
+        "checking": "#ffb547",
+        "ok_hint": "#7ee8b8",
+        "selection": "#ff6a3d",
+        "tooltip_bg": "#e8eaf0",
+        "tooltip_fg": "#12151c",
+        "logo_base": "#e8eaf0",
+        "logo_accent": "#ff6a3d",
+    },
     "light": {
         "title": "Світла",
         "dark": False,
@@ -555,6 +589,14 @@ def render_icon(name, color, size=18):
         draw.rounded_rectangle((*pt(4.8, 5.8), *pt(19.3, 16.3)), radius=1.6 * unit,
                                fill=(0, 0, 0, 0), outline=color, width=max(1, round(1.6 * unit)))
         draw.rounded_rectangle((*pt(2.5, 9.0), *pt(17.0, 21.5)), radius=1.6 * unit, fill=color)
+    elif name == "printer":
+        # Принтер: лоток угорі, корпус і аркуш, що виходить знизу.
+        thin = max(1, round(1.9 * unit))
+        draw.rounded_rectangle((*pt(6.5, 2.5), *pt(17.5, 9.0)), radius=1.0 * unit, outline=color, width=thin)
+        draw.rounded_rectangle((*pt(2.5, 8.5), *pt(21.5, 17.5)), radius=2.4 * unit, fill=color)
+        draw.rectangle((*pt(6.5, 13.5), *pt(17.5, 21.5)), fill=(0, 0, 0, 0))
+        draw.rounded_rectangle((*pt(6.5, 13.5), *pt(17.5, 21.5)), radius=1.0 * unit, outline=color, width=thin)
+        draw.ellipse((*pt(17.2, 10.6), *pt(19.2, 12.6)), fill=(0, 0, 0, 0))
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
@@ -1508,6 +1550,81 @@ class Stepper(ttk.Frame):
     def focus_entry(self):
         self.entry.focus_set()
         self.select_all()
+
+
+class ScrollArea(ttk.Frame):
+    """Вміст, що прокручується, коли не вміщається; смуга прокрутки з'являється лише тоді.
+
+    Коліщатко миші працює над усім вмістом, крім полів, що мають власну прокрутку.
+    """
+
+    OWN_WHEEL = (tk.Text, tk.Listbox, ttk.Spinbox, ttk.Combobox, ttk.Scale, tk.Scale)
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.canvas = tk.Canvas(self, highlightthickness=0, borderwidth=0)
+        app._themed(self.canvas, bg="panel")
+        self.bar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self._bar_set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.body = ttk.Frame(self.canvas)
+        self.item = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
+        self.body.bind("<Configure>", self._fit)
+        self.canvas.bind("<Configure>", self._resized)
+        self.tag = f"ScrollArea{id(self)}"
+        self.bind_class(self.tag, "<MouseWheel>", self._wheel)
+        self.bind_class(self.tag, "<Button-4>", self._wheel)
+        self.bind_class(self.tag, "<Button-5>", self._wheel)
+
+    def _resized(self, event):
+        self.canvas.itemconfigure(self.item, width=event.width)
+        self._fit()
+
+    def _fit(self, _event=None):
+        self.canvas.configure(scrollregion=(0, 0, self.body.winfo_reqwidth(), self.body.winfo_reqheight()))
+
+    def _bar_set(self, first, last):
+        self.bar.set(first, last)
+        needed = float(first) > 0.0 or float(last) < 1.0
+        if needed and not self.bar.winfo_ismapped():
+            self.bar.pack(side="right", fill="y", before=self.canvas)
+        elif not needed and self.bar.winfo_ismapped():
+            self.bar.pack_forget()
+
+    def _wheel(self, event):
+        first, last = self.canvas.yview()
+        if first <= 0.0 and last >= 1.0:
+            return None
+        down = getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0
+        self.canvas.yview_scroll(1 if down else -1, "units")
+        return "break"
+
+    def bind_wheel(self, widget=None):
+        """Підключити коліщатко до всіх вкладених віджетів (викликати після побудови вмісту)."""
+        widget = widget or self.body
+        if not isinstance(widget, self.OWN_WHEEL):
+            tags = list(widget.bindtags())
+            if self.tag not in tags:
+                tags.insert(min(2, len(tags)), self.tag)
+                widget.bindtags(tuple(tags))
+        for child in widget.winfo_children():
+            self.bind_wheel(child)
+
+    def to_top(self):
+        self.canvas.yview_moveto(0)
+
+    def show(self, widget):
+        """Прокрутити так, щоб було видно віджет (наприклад, щойно розкриту секцію)."""
+        self.update_idletasks()
+        total = max(1, self.body.winfo_reqheight())
+        top = widget.winfo_rooty() - self.body.winfo_rooty()
+        bottom = top + widget.winfo_height()
+        view_top = self.canvas.canvasy(0)
+        height = self.canvas.winfo_height()
+        if bottom > view_top + height:
+            self.canvas.yview_moveto(max(0, min(top, bottom - height)) / total)
+        elif top < view_top:
+            self.canvas.yview_moveto(top / total)
 
 
 class BWControls:
@@ -2522,6 +2639,13 @@ class LabelDesigner(tk.Tk):
         self.update_auto_check = True
         self.ask_copies = False
         self.per_tab_copies = False
+        self.panel_sections = {}
+        self.workshop_mode = False      # тестовий дизайн «Майстерня» (налаштування)
+        self.workshop_active = False
+        self.base_theme = DEFAULT_THEME
+        self.ws_thumbs = {}
+        self.ws_thumb_stale = set()
+        self.ws_job = None
         self.big_run_confirm = True
         self.big_run_threshold = BIG_RUN_DEFAULT
         self.last_job = None
@@ -2543,6 +2667,7 @@ class LabelDesigner(tk.Tk):
         COLORS.clear()
         COLORS.update(THEMES[self.theme_name])
 
+        self.base_theme = self.theme_name
         self._build_ui()
         self._apply_window_icon()
         self._set_theme(self.theme_name, save=False)
@@ -2552,6 +2677,8 @@ class LabelDesigner(tk.Tk):
             self._set_label_size(LABEL_WIDTH_MM, LABEL_HEIGHT_MM)
         self._refresh_printers()
         self._new_tab()
+        if self.workshop_mode:
+            self._apply_workshop(True)
         self.autosave_suspended = False
         self.after(200, self._ensure_label_fits)
         self.after(250, self._offer_autosave_recovery)
@@ -2599,6 +2726,8 @@ class LabelDesigner(tk.Tk):
         canvas = getattr(self, "tabbar", None)
         if canvas is None:
             return
+        if self.workshop_active:
+            self._schedule_workshop_refresh()
         canvas.delete("all")
         width = max(200, canvas.winfo_width())
         height = int(canvas.cget("height"))
@@ -3209,39 +3338,14 @@ class LabelDesigner(tk.Tk):
 
     # ---- Вкладка «Фото»: чорно-біле для друку -----------------------------------------------
 
-    def _build_photo_tab(self, tab):
-        tab.columnconfigure(0, weight=1)
-        self.photo_title_var = tk.StringVar(value="Фото не вибрано")
-        ttk.Label(tab, textvariable=self.photo_title_var, style="Title.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 8)
-        )
-        self.photo_empty = ttk.Label(
-            tab,
-            text=("Натисніть на фото на наліпці —\n"
-                  "тут можна зробити його ідеально чорно-білим.\n\n"
-                  "Подвійний клік по фото відкриває редактор:\n"
-                  "обрізка, чарівна гумка, пензель, ласо."),
-            style="Hint.TLabel",
-            justify="left",
-        )
-        self.photo_empty.grid(row=1, column=0, sticky="nw")
-        body = ttk.Frame(tab)
-        body.grid(row=1, column=0, sticky="nsew")
-        body.columnconfigure(0, weight=1)
-        self.photo_body = body
-        editor_button = ttk.Button(
-            body, text="✏  Редактор фото — очистити", style="Accent.TButton",
-            command=self._open_photo_editor,
-        )
-        editor_button.grid(row=0, column=0, sticky="ew")
-        ToolTip(editor_button, "Велике вікно: обрізка, чарівна гумка, гумка, пензель, ласо.\n"
-                               "Також — подвійний клік по фото.")
-        box = ttk.LabelFrame(body, text="Чорно-біле для друку", padding=8)
-        box.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+    def _build_photo_controls(self, parent):
+        """«Чорно-біле для друку» — секція вкладки «Властивості» (колись окрема вкладка «Фото»)."""
+        box = ttk.Frame(parent)
+        box.pack(fill="x")
         self.photo_controls = BWControls(box, self._set_photo_params)
         self.photo_controls.frame.pack(fill="x")
-        buttons = ttk.Frame(body)
-        buttons.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        buttons = ttk.Frame(parent)
+        buttons.pack(fill="x", pady=(8, 0))
         buttons.columnconfigure(0, weight=1)
         buttons.columnconfigure(1, weight=1)
         compare = ttk.Button(buttons, text="👁 Утримуйте — оригінал", style="Tool.TButton")
@@ -3252,18 +3356,15 @@ class LabelDesigner(tk.Tk):
             row=0, column=1, sticky="ew", padx=(2, 0)
         )
         ttk.Label(
-            body,
-            text=("Зміни видно одразу на наліпці й так само друкуються. "
-                  "Вихідний файл не змінюється. Ctrl+Z — скасувати."),
-            style="Hint.TLabel",
-            justify="left",
-            wraplength=320,
-        ).grid(row=3, column=0, sticky="w", pady=(10, 0))
+            parent,
+            text="Видно одразу на наліпці й так само друкується. Файл не змінюється. Ctrl+Z — скасувати.",
+            style="Hint.TLabel", justify="left", wraplength=300,
+        ).pack(anchor="w", pady=(8, 0))
         if not photo_available():
             ttk.Label(
-                body, text="Для обробки фото потрібні пакети opencv-python-headless і numpy.",
-                style="Hint.TLabel", wraplength=320,
-            ).grid(row=4, column=0, sticky="w", pady=(10, 0))
+                parent, text="Для обробки фото потрібні пакети opencv-python-headless і numpy.",
+                style="Hint.TLabel", wraplength=300,
+            ).pack(anchor="w", pady=(8, 0))
 
     def _selected_photo(self):
         element = self._element()
@@ -3281,24 +3382,21 @@ class LabelDesigner(tk.Tk):
             return
         element = self._selected_photo()
         if not element:
-            self.photo_title_var.set("Фото не вибрано")
-            self.photo_body.grid_remove()
-            self.photo_empty.grid()
             return
-        self.photo_empty.grid_remove()
-        self.photo_body.grid()
-        if element.get("source_kind") == "qr":
-            self.photo_title_var.set("QR-код")
-        elif element.get("source_kind") == "code128":
-            self.photo_title_var.set("Штрихкод")
-        else:
-            self.photo_title_var.set(f"Фото: {Path(element.get('path', '')).name[:30]}")
-        self.photo_controls.refresh(self._effective_photo_params(element))
+        params = self._effective_photo_params(element)
+        self.photo_controls.refresh(params)
+        titles = {key: title for key, title, _tip in PHOTO_MODES}
+        section = self.__dict__.get("bw_section")
+        if section is not None:
+            section.set_summary(titles.get(params.get("mode"), ""))
 
     def _open_photo_tab(self):
+        """Колишня вкладка «Фото»: тепер це секція «Чорно-біле для друку» у «Властивостях»."""
         if self._selected_photo():
-            self.notebook.select(self.photo_tab)
+            self.notebook.select(self.props_tab)
             self._load_photo_controls()
+            self.bw_section.set_open(True)
+            self.props_scroll.show(self.bw_section.frame)
 
     def _set_photo_params(self, changes):
         element = self._selected_photo()
@@ -3721,6 +3819,8 @@ class LabelDesigner(tk.Tk):
         if name not in THEMES:
             name = DEFAULT_THEME
         self.theme_name = name
+        if not THEMES[name].get("hidden"):
+            self.base_theme = name  # звичайна тема — до неї повертаємось, вимкнувши «Майстерню»
         COLORS.clear()
         COLORS.update(THEMES[name])
         self._setup_style()
@@ -3772,8 +3872,9 @@ class LabelDesigner(tk.Tk):
             self.status_var.set(f"Тема: {THEMES[name]['title']}")
 
     def _cycle_theme(self):
-        names = list(THEMES)
-        self._set_theme(names[(names.index(self.theme_name) + 1) % len(names)])
+        names = [key for key in THEMES if not THEMES[key].get("hidden")]
+        current = self.theme_name if self.theme_name in names else self.base_theme
+        self._set_theme(names[(names.index(current) + 1) % len(names)])
 
     def _icon_set(self, name, size):
         """(звичайна, неактивна, під курсором) — іконка у кольорах поточної теми."""
@@ -3959,6 +4060,9 @@ class LabelDesigner(tk.Tk):
                              command=self._auto_fit_changed)
         menu.add_checkbutton(label="Попереджати про вихід за межі", variable=self.warn_outside_var,
                              command=self._warn_outside_changed)
+        menu.add_separator()
+        menu.add_checkbutton(label="Тестовий дизайн «Майстерня»", variable=self.workshop_var,
+                             command=self._workshop_changed)
 
         menu = cascade("Довідка")
         menu.add_command(label="Гарячі клавіші та підказки", accelerator="F1", command=self._show_shortcuts)
@@ -3984,7 +4088,8 @@ class LabelDesigner(tk.Tk):
     def _build_theme_menu(self, parent):
         """Список тем із мініатюрами — видно, як виглядатиме, ще до вибору."""
         menu = self._new_menu(parent)
-        order = list(self.THEME_ORDER) + [key for key in THEMES if key not in self.THEME_ORDER]
+        order = list(self.THEME_ORDER) + [key for key in THEMES
+                                          if key not in self.THEME_ORDER and not THEMES[key].get("hidden")]
         for key in order:
             if key is None:
                 menu.add_separator()
@@ -4129,7 +4234,7 @@ class LabelDesigner(tk.Tk):
         box = self.__dict__.get("toolbar_copies_box")
         button = self.__dict__.get("toolbar_print_button")
         if box is not None and button is not None:
-            if ask:
+            if ask or self.workshop_active:
                 box.pack_forget()
             elif not box.winfo_manager():
                 box.pack(side="right", padx=(2, 0), after=button)
@@ -4149,6 +4254,14 @@ class LabelDesigner(tk.Tk):
         print_button = self.__dict__.get("print_button")
         if print_button is not None:
             print_button.configure(text="ДРУКУВАТИ…" if ask else "ДРУКУВАТИ")
+        if self.__dict__.get("ws_dock") is not None:
+            self.ws_print_button.configure(text="Друкувати…" if ask else "Друкувати")
+            if ask:
+                self.ws_copies_box.pack_forget()
+                self.ws_ask_label.pack(side="left")
+            else:
+                self.ws_ask_label.pack_forget()
+                self.ws_copies_box.pack(side="left")
 
     def _per_tab_changed(self):
         self.per_tab_copies = bool(self.per_tab_copies_var.get())
@@ -4252,6 +4365,104 @@ class LabelDesigner(tk.Tk):
         if hint:
             ttk.Label(row, text=hint, style="Hint.TLabel", justify="left").pack(anchor="w", pady=(2, 0))
         return row
+
+    def _section(self, parent, key, title, default_open=True):
+        """Розкривна секція панелі: заголовок зі стрілкою (клік — згорнути/розгорнути) і вміст.
+
+        Стан кожної секції запам'ятовується. Повертає об'єкт із .frame, .body, set_summary(), set_open().
+        """
+        app = self
+        outer = ttk.Frame(parent)
+        line = self._themed(tk.Frame(outer, height=1), bg="border")
+        line.pack(fill="x")
+        head = self._themed(tk.Frame(outer, cursor="hand2", padx=2, pady=7), bg="panel")
+        head.pack(fill="x")
+        arrow = self._themed(tk.Canvas(head, width=14, height=14, highlightthickness=0, borderwidth=0),
+                             bg="panel")
+        arrow.pack(side="left", padx=(0, 6))
+        name = self._themed(tk.Label(head, text=title.upper(), font=(UI_FONT, 8, "bold"), anchor="w"),
+                            bg="panel", fg="accent")
+        name.pack(side="left")
+        meta = self._themed(tk.Label(head, font=(UI_FONT, 9), anchor="e"), bg="panel", fg="muted")
+        meta.pack(side="right", padx=(8, 2))
+        body = ttk.Frame(outer, padding=(2, 0, 2, 10))
+        heads = (head, arrow, name, meta)
+
+        class Section:
+            frame = outer
+
+            def __init__(self):
+                self.body = body
+                self.opened = bool(app.panel_sections.get(key, default_open))
+
+            def paint(self, hover=False):
+                try:
+                    bg = COLORS["soft"] if hover else COLORS["panel"]
+                    for widget in heads:
+                        widget.configure(bg=bg)
+                    arrow.delete("all")
+                    color = COLORS["text"] if hover else COLORS["muted"]
+                    points = (3, 5, 7, 9, 11, 5) if self.opened else (5, 3, 9, 7, 5, 11)
+                    arrow.create_line(*points, fill=color, width=2, capstyle="round", joinstyle="round")
+                except tk.TclError:
+                    return False
+                return True
+
+            def set_open(self, value, remember=True):
+                self.opened = bool(value)
+                if self.opened:
+                    body.pack(fill="x")
+                else:
+                    body.pack_forget()
+                if remember:
+                    app.panel_sections[key] = self.opened
+                    app._save_size_presets()
+                self.paint()
+
+            def toggle(self, _event=None):
+                self.set_open(not self.opened)
+                if self.opened and hasattr(app, "props_scroll"):
+                    app.after_idle(lambda: app.props_scroll.show(outer))
+
+            def set_summary(self, text):
+                meta.configure(text=text)
+
+        section = Section()
+        for widget in heads:
+            widget.bind("<Button-1>", section.toggle)
+            widget.bind("<Enter>", lambda _e: section.paint(True))
+            widget.bind("<Leave>", lambda _e: section.paint(False))
+        self.theme_hooks.append(section.paint)
+        section.set_open(section.opened, remember=False)
+        return section
+
+    def _place_selected(self, horizontal, vertical):
+        """Притулити елемент до краю чи центру наліпки (з безпечним відступом). 0 / 0.5 / 1 по кожній осі."""
+        element = self._element()
+        if not element or self._multi():
+            return
+        if element.get("locked"):
+            self.status_var.set("Елемент заблоковано — спершу розблокуйте")
+            return
+        width, height = self._element_size_mm(element)
+        margin = SAFE_MARGIN_MM
+
+        def spot(part, size, total):
+            if part == 0:
+                return margin
+            if part == 1:
+                return total - size - margin
+            return (total - size) / 2
+
+        self._record_history()
+        element["x"] = round(max(0.0, spot(horizontal, width, LABEL_WIDTH_MM)), 2)
+        element["y"] = round(max(0.0, spot(vertical, height, LABEL_HEIGHT_MM)), 2)
+        self._render_all()
+        self._load_properties()
+        names = {(0, 0): "лівий верхній кут", (0.5, 0): "верх по центру", (1, 0): "правий верхній кут",
+                 (0, 0.5): "лівий край", (0.5, 0.5): "центр", (1, 0.5): "правий край",
+                 (0, 1): "лівий нижній кут", (0.5, 1): "низ по центру", (1, 1): "правий нижній кут"}
+        self.status_var.set(f"Елемент — у {names.get((horizontal, vertical), 'позицію')} наліпки")
 
     def _warn_soft(self):
         """М'яке жовте тло для попереджень у кольорах поточної теми."""
@@ -4529,6 +4740,321 @@ class LabelDesigner(tk.Tk):
         self._show_dialog(window, parent, focus=yes)
         self.wait_window(window)
         return result["ok"]
+
+    # ---- Тестовий дизайн «Майстерня» --------------------------------------------------------
+    # Темна палітра, вкладки й шари — у лівій панелі, друк — панеллю внизу. Старий вигляд не
+    # перебудовується: ті самі віджети лише ховаються чи показуються, тож вимкнення повертає все як було.
+
+    def _workshop_changed(self):
+        self.workshop_mode = bool(self.workshop_var.get())
+        self._save_size_presets()
+        self._apply_workshop(self.workshop_mode)
+        self.status_var.set("Тестовий дизайн «Майстерня» увімкнено" if self.workshop_mode
+                            else "Повернуто звичний вигляд")
+
+    @staticmethod
+    def _pack_options(widget):
+        info = dict(widget.pack_info())
+        info.pop("in", None)
+        return info
+
+    def _apply_workshop(self, on):
+        on = bool(on)
+        if on == self.workshop_active:
+            return
+        if on:
+            self._build_workshop()
+            self.workshop_active = True
+            self.ws_title.pack(side="left", padx=(0, 12), pady=(0, 4), after=self.header_logo)
+            self.tabbar.pack_forget()
+            # Друк із панелі інструментів переїжджає в нижню панель.
+            slaves = self.toolbar_frame.pack_slaves()
+            start = slaves.index(self.toolbar_print_button)
+            stop = slaves.index(self.repeat_tool_button) + 2  # разом із розділювачем за ним
+            hidden = [widget for widget in slaves[start:stop] if widget is not self.toolbar_copies_box]
+            self.ws_toolbar_hidden = ([(widget, self._pack_options(widget)) for widget in hidden],
+                                      slaves[stop] if stop < len(slaves) else None)
+            for widget in hidden:
+                widget.pack_forget()
+            self.toolbar_copies_box.pack_forget()
+            if str(self.notebook.select()) == str(self.layers_tab):
+                self.notebook.select(self.props_tab)
+            self.notebook.hide(self.layers_tab)
+            self.ws_side.pack(side="left", fill="y", before=self.canvas_holder)
+            self.ws_side_line.pack(side="left", fill="y", before=self.canvas_holder)
+            self.ws_dock.pack(side="bottom", fill="x", before=self.body_frame)
+            self._set_theme("workshop", save=False)
+        else:
+            self.workshop_active = False
+            self.ws_title.pack_forget()
+            self.tabbar.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            widgets, before = self.__dict__.pop("ws_toolbar_hidden", ([], None))
+            for widget, options in widgets:
+                if before is not None:
+                    options["before"] = before
+                widget.pack(**options)
+            self.notebook.add(self.layers_tab)
+            self.ws_side.pack_forget()
+            self.ws_side_line.pack_forget()
+            self.ws_dock.pack_forget()
+            self._set_theme(self.base_theme, save=False)
+        self._apply_copies_mode()
+        self._refresh_layers()
+        self._refresh_repeat_widgets()
+        state, text = getattr(self, "connection_state", ("checking", ""))
+        self._set_connection_status(state, text)
+        self._refresh_workshop()
+        self.after(60, self._ensure_label_fits)
+
+    def _build_workshop(self):
+        if self.__dict__.get("ws_side") is not None:
+            return
+        # Заголовок у шапці замість смуги вкладок.
+        title = self._themed(tk.Frame(self.header_frame), bg="header")
+        self._themed(tk.Label(title, text="Майстерня", font=(UI_FONT, 11, "bold")), bg="header", fg="text").pack(
+            side="left")
+        self._themed(tk.Label(title, text=" ТЕСТ ", font=(UI_FONT, 7, "bold")), bg="accent",
+                     fg="accent_text").pack(side="left", padx=(8, 0))
+        self.ws_title = title
+
+        # ---- Ліва панель: вкладки з мініатюрами і шари ----
+        side = self._themed(tk.Frame(self.body_frame, width=256), bg="panel")
+        side.pack_propagate(False)
+        self.ws_side = side
+        self.ws_side_line = self._themed(tk.Frame(self.body_frame, width=1), bg="border")
+        head = ttk.Frame(side, padding=(14, 12, 10, 6))
+        head.pack(fill="x")
+        ttk.Label(head, text="ВКЛАДКИ", style="Caption.TLabel").pack(side="left")
+        add = ttk.Button(head, text="+", width=2, style="Step.TButton", takefocus=0, command=self._new_tab)
+        add.pack(side="right")
+        ToolTip(add, "Нова вкладка (Ctrl+T)")
+        self.ws_docs = ScrollArea(side, self)
+        self.ws_docs.pack(fill="x", padx=(6, 4))
+        head = ttk.Frame(side, padding=(14, 14, 10, 6))
+        head.pack(fill="x")
+        ttk.Label(head, text="ШАРИ", style="Caption.TLabel").pack(side="left")
+        self.ws_layer_count = ttk.Label(head, style="Caption.TLabel")
+        self.ws_layer_count.pack(side="right")
+        buttons = ttk.Frame(side, padding=(10, 6, 10, 12))
+        buttons.pack(side="bottom", fill="x")
+        for text, command, tip in (("▲", lambda: self._move_layer(1), "Шар вище"),
+                                   ("▼", lambda: self._move_layer(-1), "Шар нижче"),
+                                   ("Сховати / показати", self._toggle_visibility, "Сховати чи показати шар")):
+            button = ttk.Button(buttons, text=text, command=command, style="Tool.TButton")
+            button.pack(side="left", fill="x", expand=text.startswith("С"), padx=1)
+            ToolTip(button, tip)
+        self.ws_layers = tk.Listbox(
+            side, exportselection=False, relief="flat", borderwidth=0, selectmode=tk.EXTENDED,
+            highlightthickness=0, activestyle="none", font=(UI_FONT, 10),
+        )
+        self._themed(self.ws_layers, bg="panel", fg="text", selectbackground="accent_soft",
+                     selectforeground="accent")
+        self.ws_layers.pack(fill="both", expand=True, padx=(12, 8))
+        self.ws_layers.bind("<<ListboxSelect>>", lambda _e: self._layer_selected(listbox=self.ws_layers))
+
+        # ---- Нижня панель друку ----
+        dock = self._themed(tk.Frame(self), bg="panel")
+        self.ws_dock = dock
+        self._themed(tk.Frame(dock, height=1), bg="border").pack(fill="x")
+        row = self._themed(tk.Frame(dock, padx=14, pady=10), bg="panel")
+        row.pack(fill="x")
+
+        def label(parent, text="", size=9, weight="normal", fg="text", font=UI_FONT):
+            return self._themed(tk.Label(parent, text=text, font=(font, size, weight), anchor="w"),
+                                bg="panel", fg=fg)
+
+        def column(parent):
+            frame = self._themed(tk.Frame(parent), bg="panel")
+            frame.pack(side="left")
+            return frame
+
+        def divider():
+            self._themed(tk.Frame(row, width=1, height=34), bg="border").pack(side="left", padx=14)
+
+        box = self._themed(tk.Frame(row, width=40, height=40, highlightthickness=1), bg="soft",
+                           highlightbackground="border")
+        box.pack(side="left", padx=(0, 10))
+        box.pack_propagate(False)
+        self.ws_printer_icon = self._themed(tk.Label(box, borderwidth=0), bg="soft")
+        self.ws_printer_icon.pack(expand=True)
+        texts = column(row)
+        self.ws_printer_name = label(texts, size=10, weight="bold")
+        self.ws_printer_name.pack(anchor="w")
+        self.ws_printer_state = label(texts, size=8, fg="muted")
+        self.ws_printer_state.pack(anchor="w")
+        divider()
+        texts = column(row)
+        label(texts, "Останній друк", size=8, fg="muted").pack(anchor="w")
+        self.ws_last_label = label(texts, size=9, weight="bold")
+        self.ws_last_label.pack(anchor="w")
+        divider()
+        texts = column(row)
+        label(texts, "Перевірка", size=8, fg="muted").pack(anchor="w")
+        self.ws_check_label = label(texts, size=9, weight="bold", fg="ok")
+        self.ws_check_label.pack(anchor="w")
+
+        self.ws_print_button = ttk.Button(row, text="Друкувати", style="Primary.TButton", command=self._print_layout)
+        self.ws_print_button.pack(side="right")
+        ToolTip(self.ws_print_button, "Друкувати поточну вкладку (Ctrl+P)")
+        self.ws_repeat_button = self._icon_button(row, "repeat", self._repeat_last_print, pack=False,
+                                                  text=" Повторити", style="Ghost.TButton", size=16)
+        self.ws_repeat_button.pack(side="right", padx=(0, 8))
+        self.ws_repeat_tip = ToolTip(self.ws_repeat_button, "Повторити останній друк (Ctrl+Shift+P)")
+        tabs = ttk.Button(row, text="Кілька вкладок…", style="Ghost.TButton", command=self._print_tabs_dialog)
+        tabs.pack(side="right", padx=(0, 8))
+        self._themed(tk.Frame(row, width=1, height=34), bg="border").pack(side="right", padx=14)
+        per_tab = self._themed(tk.Frame(row), bg="panel")
+        per_tab.pack(side="right")
+        switch = self._switch(per_tab, self.per_tab_copies_var, command=self._per_tab_changed)
+        switch.pack(side="left")
+        caption = label(per_tab, "своя для вкладок", size=9, fg="muted")
+        caption.configure(cursor="hand2")
+        caption.pack(side="left", padx=(6, 0))
+        caption.bind("<Button-1>", switch.toggle)
+        ToolTip(caption, "У вікні «Друк кількох вкладок» — своя кількість для кожної вкладки")
+        copies = self._themed(tk.Frame(row), bg="panel")
+        copies.pack(side="right", padx=(0, 16))
+        label(copies, "Копій", size=9, weight="bold", fg="muted").pack(side="left", padx=(0, 8))
+        holder = self._themed(tk.Frame(copies), bg="panel")
+        holder.pack(side="left")
+        self.ws_copies_box = ttk.Frame(holder)
+        self.ws_copies = Stepper(self.ws_copies_box, value=self._int_var(self.copies_var, 1, 1, COPIES_MAX),
+                                 command=self._ws_copies_changed)
+        self.ws_copies.entry.configure(font=(MONO_FONT, 12, "bold"))
+        self.ws_copies.pack()
+        self.ws_ask_label = label(holder, "спитаю після «Друкувати»", size=9, fg="muted")
+        self.copies_var.trace_add("write", self._ws_copies_from_var)
+        self.theme_hooks.append(self._ws_theme_changed)
+
+    def _ws_copies_changed(self, value):
+        try:
+            current = int(self.copies_var.get())
+        except (tk.TclError, ValueError):
+            current = None
+        if current != value:
+            self.copies_var.set(value)
+
+    def _ws_copies_from_var(self, *_args):
+        stepper = self.__dict__.get("ws_copies")
+        if stepper is None:
+            return
+        try:
+            value = int(self.copies_var.get())
+        except (tk.TclError, ValueError):
+            return
+        if 1 <= value <= COPIES_MAX and stepper.get() != value:
+            stepper.set(value)
+
+    def _ws_theme_changed(self):
+        self.ws_thumbs.clear()  # мініатюри мають тло й рамку в кольорах теми
+        if self.workshop_active:
+            self._schedule_workshop_refresh()
+        return True
+
+    def _schedule_workshop_refresh(self):
+        if not self.workshop_active or self.ws_job is not None:
+            return
+        self.ws_job = self.after(300, self._refresh_workshop)
+
+    def _ws_thumb(self, doc):
+        key = id(doc)
+        photo = self.ws_thumbs.get(key)
+        if photo is not None and key not in self.ws_thumb_stale:
+            return photo
+        box_w, box_h = 62, 40
+        canvas = Image.new("RGB", (box_w, box_h), COLORS["panel"])
+        try:
+            thumb = self._thumb_image(self._layout_data(doc=doc))
+        except Exception:
+            thumb = None
+        width, height = self._doc_size(doc)
+        scale = min((box_w - 2) / max(1.0, width), (box_h - 2) / max(1.0, height))
+        size = (max(4, round(width * scale)), max(4, round(height * scale)))
+        label = thumb.convert("RGB").resize(size, Image.Resampling.LANCZOS) if thumb else Image.new("RGB", size, "white")
+        left, top = (box_w - size[0]) // 2, (box_h - size[1]) // 2
+        ImageDraw.Draw(canvas).rectangle((left - 1, top - 1, left + size[0], top + size[1]), outline=COLORS["border"])
+        canvas.paste(label, (left, top))
+        photo = ImageTk.PhotoImage(canvas)
+        self.ws_thumbs[key] = photo
+        self.ws_thumb_stale.discard(key)
+        return photo
+
+    def _refresh_workshop(self):
+        self.ws_job = None
+        if not self.workshop_active or self.__dict__.get("ws_side") is None:
+            return
+        alive = {id(doc) for doc in self.documents}
+        for key in list(self.ws_thumbs):
+            if key not in alive:
+                self.ws_thumbs.pop(key, None)
+        host = self.ws_docs.body
+        for child in host.winfo_children():
+            child.destroy()
+        for doc in self.documents:
+            self._ws_doc_row(host, doc)
+        visible = min(len(self.documents), 6)
+        self.ws_docs.canvas.configure(height=visible * 56)
+        self.ws_docs.bind_wheel()
+        count = len(self.elements)
+        self.ws_layer_count.configure(text=str(count))
+        self.ws_printer_icon.configure(image=self._color_icon("printer", COLORS["text"], 20))
+        printer = self.printer_var.get().strip() or "Принтер не вибрано"
+        self.ws_printer_name.configure(text=printer if len(printer) <= 24 else printer[:23] + "…")
+        try:
+            outside = self._outside_elements(self.elements) if self.elements else []
+        except Exception:
+            outside = []
+        if not self.elements:
+            self.ws_check_label.configure(text="наліпка порожня", fg=COLORS["muted"])
+        elif outside:
+            self.ws_check_label.configure(text=f"⚠ за межами: {len(outside)}", fg=COLORS["checking"])
+        else:
+            self.ws_check_label.configure(text="✓ усе в межах наліпки", fg=COLORS["ok"])
+
+    def _ws_doc_row(self, host, doc):
+        active = doc is self.doc
+        bg = COLORS["soft"] if active else COLORS["panel"]
+        row = tk.Frame(host, bg=bg, cursor="hand2", padx=6, pady=7)
+        row.pack(fill="x", pady=1)
+        tk.Frame(row, width=3, bg=COLORS["accent"] if active else bg).pack(side="left", fill="y", padx=(0, 8))
+        picture = tk.Label(row, image=self._ws_thumb(doc), bg=bg, borderwidth=0)
+        picture.pack(side="left")
+        texts = tk.Frame(row, bg=bg)
+        texts.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        title = self._doc_title(doc)
+        name = tk.Label(texts, text=self._elide(title, 108), bg=bg, fg=COLORS["text"], anchor="w",
+                        font=(UI_FONT, 10, "bold" if active else "normal"))
+        name.pack(fill="x")
+        width, height = self._doc_size(doc)
+        count = len(doc.elements)
+        meta = tk.Label(texts, text=f"{mm_text(width)}×{mm_text(height)} · {count} ел.", bg=bg,
+                        fg=COLORS["muted"], anchor="w", font=(MONO_FONT, 8))
+        meta.pack(fill="x")
+        close = tk.Label(row, text="✕", bg=bg, fg=COLORS["muted"], font=(UI_FONT, 9), cursor="hand2")
+        close.pack(side="right", anchor="n")
+        close.bind("<Button-1>", lambda _e, d=doc: self._close_tab(d))
+        ToolTip(close, "Закрити вкладку")
+        if self._doc_dirty(doc):
+            tk.Label(row, text="●", bg=bg, fg=COLORS["accent"], font=(UI_FONT, 8)).pack(side="right", anchor="n",
+                                                                                     padx=(0, 4))
+        parts = (row, picture, texts, name, meta)
+
+        def hover(on):
+            if active:
+                return
+            color = COLORS["soft"] if on else COLORS["panel"]
+            try:
+                for widget in parts:
+                    widget.configure(bg=color)
+            except tk.TclError:
+                pass
+
+        for widget in parts:
+            widget.bind("<Button-1>", lambda _e, d=doc: self._activate_document(d))
+            widget.bind("<ButtonRelease-2>", lambda _e, d=doc: self._close_tab(d))
+        row.bind("<Enter>", lambda _e: hover(True))
+        row.bind("<Leave>", lambda e: hover(self.winfo_containing(e.x_root, e.y_root) is not None and str(
+            self.winfo_containing(e.x_root, e.y_root)).startswith(str(row))))
 
     # ---- Версія та оновлення з GitHub ---------------------------------------------------
 
@@ -4984,6 +5510,14 @@ class LabelDesigner(tk.Tk):
         ttk.Label(row, text=f"Версія {APP_VERSION}", style="Hint.TLabel").pack(side="left")
         ttk.Button(row, text="Перевірити оновлення", command=self._open_update_window,
                    style="Tool.TButton").pack(side="right")
+
+        test = ttk.LabelFrame(body, text="Тестовий варіант", padding=12)
+        test.pack(fill="x", pady=(12, 0))
+        self._switch_row(
+            test, "Дизайн «Майстерня»", self.workshop_var, self._workshop_changed,
+            hint=("Темний вигляд: вкладки й шари ліворуч, друк — панеллю внизу.\n"
+                  "Тестова версія — вимкніть, і повернеться звичний вигляд."),
+        )
 
         footer = ttk.Frame(window, padding=(18, 0, 18, 12))
         footer.pack(fill="x")
@@ -5504,8 +6038,10 @@ class LabelDesigner(tk.Tk):
         """Шапка як у браузері: логотип, вкладки, тема, меню."""
         header = ttk.Frame(self, style="Header.TFrame", padding=(8, 4, 8, 0))
         header.pack(side="top", fill="x")
+        self.header_frame = header
         logo = ttk.Label(header, style="Header.TLabel")
         logo.pack(side="left", padx=(2, 8), pady=(0, 4))
+        self.header_logo = logo
         self.logo_labels.append((logo, 26))
         ToolTip(logo, APP_NAME)
         menu_button = ttk.Menubutton(header, text="☰", style="Header.TMenubutton", width=0)
@@ -5556,11 +6092,13 @@ class LabelDesigner(tk.Tk):
         self.ask_copies_var = tk.StringVar(value="ask" if self.ask_copies else "fixed")
         self.per_tab_copies_var = tk.BooleanVar(value=self.per_tab_copies)
         self.big_run_var = tk.BooleanVar(value=self.big_run_confirm)
+        self.workshop_var = tk.BooleanVar(value=self.workshop_mode)
         self._build_header()
 
         # ---- Панель інструментів (один рядок) --------------------------------------------
         toolbar = ttk.Frame(self, padding=(8, 6, 8, 6))
         toolbar.pack(side="top", fill="x")
+        self.toolbar_frame = toolbar
         self.toolbar_print_button = self._tool_button(
             toolbar, "Друкувати", self._print_layout, "Друкувати поточну вкладку (Ctrl+P)",
             style="AccentSmall.TButton", side="right", padx=(4, 0),
@@ -5647,6 +6185,7 @@ class LabelDesigner(tk.Tk):
 
         body = ttk.Frame(self)
         body.pack(fill="both", expand=True)
+        self.body_frame = body
 
         # ---- Права панель ------------------------------------------------------------------
         side = ttk.Frame(body, width=360, padding=(10, 8, 10, 8))
@@ -5657,6 +6196,7 @@ class LabelDesigner(tk.Tk):
         # ---- Робоча область ----------------------------------------------------------------
         canvas_holder = self._themed(tk.Frame(body), bg="workspace")
         canvas_holder.pack(side="left", fill="both", expand=True)
+        self.canvas_holder = canvas_holder
         canvas_holder.rowconfigure(0, weight=1)
         canvas_holder.columnconfigure(0, weight=1)
         self.canvas_view = self._themed(tk.Canvas(canvas_holder, highlightthickness=0), bg="workspace")
@@ -5697,27 +6237,31 @@ class LabelDesigner(tk.Tk):
         notebook = ttk.Notebook(side)
         notebook.pack(fill="both", expand=True)
         self.notebook = notebook
-        props_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
-        self.photo_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
+        props_tab = ttk.Frame(notebook, padding=(0, 6, 0, 2))
         layers_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
         print_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
         history_tab = ttk.Frame(notebook, padding=(2, 10, 2, 4))
+        # «Властивості» й колишнє «Фото» — одна вкладка з розкривними секціями.
         notebook.add(props_tab, text="Властивості")
-        notebook.add(self.photo_tab, text="Фото")
         notebook.add(layers_tab, text="Шари")
         notebook.add(print_tab, text="Друк")
         notebook.add(history_tab, text="Історія")
+        self.props_tab, self.layers_tab, self.print_tab = props_tab, layers_tab, print_tab
+        self.photo_tab = props_tab  # стара назва: «вкладка фото» тепер — секція «Властивостей»
         self._build_history_tab(history_tab)
-        self._build_photo_tab(self.photo_tab)
         notebook.bind("<<NotebookTabChanged>>", lambda _e: self._load_photo_controls())
 
-        # ---- Вкладка «Властивості» (компактно) ---------------------------------------------
-        props_tab.columnconfigure(0, weight=1)
+        # ---- Вкладка «Властивості»: текст, фото, Ч/Б, розташування — розкривними секціями ----
+        self.props_scroll = ScrollArea(props_tab, self)
+        self.props_scroll.pack(fill="both", expand=True)
+        panel = self.props_scroll.body
+        panel.configure(padding=(2, 4, 6, 4))
+        panel.columnconfigure(0, weight=1)
         self.type_var = tk.StringVar(value="Нічого не вибрано")
-        ttk.Label(props_tab, textvariable=self.type_var, style="Title.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 6)
+        ttk.Label(panel, textvariable=self.type_var, style="Title.TLabel").grid(
+            row=0, column=0, sticky="w", pady=(0, 8)
         )
-        self.empty_hint = ttk.Frame(props_tab)
+        self.empty_hint = ttk.Frame(panel)
         self.empty_hint.grid(row=1, column=0, sticky="nsew", pady=(18, 0))
         empty_logo = ttk.Label(self.empty_hint)
         empty_logo.pack(pady=(0, 12))
@@ -5729,11 +6273,13 @@ class LabelDesigner(tk.Tk):
                   "Або скопіюйте текст чи картинку\nв будь-якій програмі й натисніть Ctrl+V.\n\n"
                   "Кілька наліпок — кілька вкладок (Ctrl+T).\n"
                   "Кілька елементів — рамкою мишею або Shift+клік.\n\n"
+                  "Тут з'являться властивості вибраного:\nтекст, фото й чорно-біле для друку,\n"
+                  "розташування на наліпці.\n\n"
                   "F1 — усі гарячі клавіші."),
             style="Hint.TLabel",
             justify="center",
         ).pack(pady=(6, 0))
-        self.element_panel = ttk.Frame(props_tab)
+        self.element_panel = ttk.Frame(panel)
         self.element_panel.grid(row=2, column=0, sticky="nsew")
         self.element_panel.columnconfigure(0, weight=1)
 
@@ -5743,23 +6289,10 @@ class LabelDesigner(tk.Tk):
             ttk.Label(parent, text=second).grid(row=row, column=2, sticky="w", padx=(12, 6), pady=2)
             ttk.Entry(parent, textvariable=second_var, width=8).grid(row=row, column=3, sticky="ew", pady=2)
 
-        geometry = ttk.LabelFrame(self.element_panel, text="Розташування, мм", padding=8)
-        geometry.grid(row=0, column=0, sticky="ew")
-        geometry.columnconfigure(1, weight=1)
-        geometry.columnconfigure(3, weight=1)
-        self.x_var = tk.StringVar()
-        self.y_var = tk.StringVar()
-        self.width_var = tk.StringVar()
-        self.height_var = tk.StringVar()
-        entry_row(geometry, 0, "X", self.x_var, "Y", self.y_var)
-        self.size_row = ttk.Frame(geometry)
-        self.size_row.grid(row=1, column=0, columnspan=4, sticky="ew")
-        self.size_row.columnconfigure(1, weight=1)
-        self.size_row.columnconfigure(3, weight=1)
-        entry_row(self.size_row, 0, "Ш", self.width_var, "В", self.height_var)
-
-        self.text_frame = ttk.LabelFrame(self.element_panel, text="Текст", padding=8)
-        self.text_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        # Текст
+        self.text_section = self._section(self.element_panel, "text", "Текст")
+        self.text_section.frame.grid(row=0, column=0, sticky="ew")
+        self.text_frame = self.text_section.body
         self.text_frame.columnconfigure(0, weight=1)
         self.text_var = tk.StringVar()
         self.text_box = tk.Text(
@@ -5789,8 +6322,10 @@ class LabelDesigner(tk.Tk):
         self.bold_var = tk.BooleanVar()
         ttk.Checkbutton(self.text_frame, text="Жирний", variable=self.bold_var).grid(row=1, column=2, sticky="w")
 
-        self.image_frame = ttk.LabelFrame(self.element_panel, text="Фото", padding=8)
-        self.image_frame.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        # Фото (і QR, і штрихкод — це теж картинки)
+        self.image_section = self._section(self.element_panel, "image", "Фото")
+        self.image_section.frame.grid(row=1, column=0, sticky="ew")
+        self.image_frame = self.image_section.body
         self.image_frame.columnconfigure(0, weight=1)
         self.image_frame.columnconfigure(1, weight=1)
         self.image_path_var = tk.StringVar()
@@ -5800,7 +6335,7 @@ class LabelDesigner(tk.Tk):
         editor_button = ttk.Button(self.image_frame, text="✏ Редактор фото", style="AccentSmall.TButton",
                                    command=self._open_photo_editor)
         editor_button.grid(row=1, column=0, sticky="ew", pady=(6, 0), padx=(0, 2))
-        ToolTip(editor_button, "Обрізка, чарівна гумка, пензель, Ч/Б для друку (подвійний клік по фото)")
+        ToolTip(editor_button, "Обрізка, чарівна гумка, пензель, ласо (або подвійний клік по фото)")
         ttk.Button(self.image_frame, text="Замінити…", style="Tool.TButton", command=self._replace_image).grid(
             row=1, column=1, sticky="ew", pady=(6, 0), padx=(2, 0)
         )
@@ -5829,26 +6364,72 @@ class LabelDesigner(tk.Tk):
         )
         ttk.Label(self.image_frame, text="Будь-який кут — маркер ↻ над фото або коліщатко миші над ним "
                                          "(1°, Shift — 15°)",
-                  style="Hint.TLabel", wraplength=310).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+                  style="Hint.TLabel", wraplength=300).grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-        actions = ttk.Frame(self.element_panel)
-        actions.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        for index, (text, command, tip) in enumerate((
+        # Чорно-біле для друку (колишня вкладка «Фото»)
+        self.bw_section = self._section(self.element_panel, "bw", "Чорно-біле для друку")
+        self.bw_section.frame.grid(row=2, column=0, sticky="ew")
+        self._build_photo_controls(self.bw_section.body)
+
+        # Розташування — згорнуте, поки не знадобиться; у заголовку видно X / Y / розмір.
+        self.geometry_section = self._section(self.element_panel, "geometry", "Розташування", default_open=False)
+        self.geometry_section.frame.grid(row=3, column=0, sticky="ew")
+        geometry = self.geometry_section.body
+        geometry.columnconfigure(1, weight=1)
+        geometry.columnconfigure(3, weight=1)
+        self.x_var = tk.StringVar()
+        self.y_var = tk.StringVar()
+        self.width_var = tk.StringVar()
+        self.height_var = tk.StringVar()
+        entry_row(geometry, 0, "X", self.x_var, "Y", self.y_var)
+        self.size_row = ttk.Frame(geometry)
+        self.size_row.grid(row=1, column=0, columnspan=4, sticky="ew")
+        self.size_row.columnconfigure(1, weight=1)
+        self.size_row.columnconfigure(3, weight=1)
+        entry_row(self.size_row, 0, "Ш", self.width_var, "В", self.height_var)
+        place = ttk.Frame(geometry)
+        place.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        place.columnconfigure(0, weight=1)
+        ttk.Label(place, text="Притулити до наліпки", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(place, text=f"кути, краї, центр —\nз відступом {mm_text(SAFE_MARGIN_MM)} мм від краю",
+                  style="Hint.TLabel", justify="left").grid(row=1, column=0, sticky="nw", pady=(2, 0))
+        center_row = ttk.Frame(place)
+        center_row.grid(row=2, column=0, sticky="sw", pady=(8, 0))
+        for text, command, tip in (
             ("Центр ↔", lambda: self._center_selected(horizontal=True), "Центрувати по горизонталі"),
             ("Центр ↕", lambda: self._center_selected(vertical=True), "Центрувати по вертикалі"),
+        ):
+            button = ttk.Button(center_row, text=text, command=command, style="Tool.TButton")
+            button.pack(side="left", padx=(0, 4))
+            ToolTip(button, tip)
+        pad = ttk.Frame(place)
+        pad.grid(row=0, column=1, rowspan=3, sticky="e")
+        arrows = (("↖", "↑", "↗"), ("←", "•", "→"), ("↙", "↓", "↘"))
+        for row_index, row_arrows in enumerate(arrows):
+            for column_index, glyph in enumerate(row_arrows):
+                horizontal, vertical = (0, 0.5, 1)[column_index], (0, 0.5, 1)[row_index]
+                button = ttk.Button(pad, text=glyph, width=2, style="Step.TButton",
+                                    command=lambda h=horizontal, v=vertical: self._place_selected(h, v))
+                button.grid(row=row_index, column=column_index, padx=1, pady=1, ipady=1)
+
+        actions = ttk.Frame(self.element_panel)
+        actions.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        for index, (text, command, tip) in enumerate((
             ("Нагору", self._bring_front, "Перемістити над іншими елементами"),
+            ("Копія", self._duplicate_selected, "Дублювати: копія поруч (Ctrl+D)"),
             ("Замок", self._toggle_selected_lock, "Заблокувати / розблокувати від зсуву"),
+            ("Видалити", self._delete_selected, "Видалити елемент (Delete)"),
         )):
             button = ttk.Button(actions, text=text, command=command, style="Tool.TButton")
             button.grid(row=0, column=index, sticky="ew", padx=1)
             ToolTip(button, tip)
             actions.columnconfigure(index, weight=1)
         ttk.Label(self.element_panel, text="✓ Зміни застосовуються автоматично", style="Ok.TLabel").grid(
-            row=4, column=0, sticky="w", pady=(8, 0)
+            row=5, column=0, sticky="w", pady=(8, 0)
         )
 
         # Кілька вибраних елементів: вирівнювання, розподіл, спільні дії.
-        self.group_panel = ttk.Frame(props_tab)
+        self.group_panel = ttk.Frame(panel)
         self.group_panel.grid(row=3, column=0, sticky="nsew")
         self.group_panel.columnconfigure(0, weight=1)
         align = ttk.LabelFrame(self.group_panel, text="Вирівняти між собою", padding=8)
@@ -5902,8 +6483,9 @@ class LabelDesigner(tk.Tk):
             text=("Тягніть будь-який із вибраних — рухається вся група.\n"
                   "Квадратні маркери — пропорційний розмір групи.\n"
                   "Shift/Ctrl+клік — додати чи прибрати елемент, Esc — зняти виділення."),
-            style="Hint.TLabel", justify="left", wraplength=310,
+            style="Hint.TLabel", justify="left", wraplength=300,
         ).grid(row=3, column=0, sticky="w", pady=(10, 0))
+        self.props_scroll.bind_wheel()
 
         # ---- Вкладка «Шари» ----------------------------------------------------------------
         ttk.Label(layers_tab, text="Верхній рядок — верхній шар · Shift/Ctrl — кілька", style="Hint.TLabel").pack(
@@ -6872,27 +7454,34 @@ class LabelDesigner(tk.Tk):
     def _refresh_layers(self):
         if not hasattr(self, "layers_list"):
             return
-        self.layers_list.delete(0, tk.END)
-        self.layer_ids = []
-        for element in reversed(self.elements):
-            self.layer_ids.append(element["id"])
-            self.layers_list.insert(tk.END, self._layer_name(element))
-        for element_id in self.selection_ids:
-            if element_id in self.layer_ids:
-                self.layers_list.selection_set(self.layer_ids.index(element_id))
-        if self.selected_id in self.layer_ids:
-            self.layers_list.see(self.layer_ids.index(self.selected_id))
+        lists = [self.layers_list]
+        if self.workshop_active and self.__dict__.get("ws_layers") is not None:
+            lists.append(self.ws_layers)
+        self.layer_ids = [element["id"] for element in reversed(self.elements)]
+        for listbox in lists:
+            listbox.delete(0, tk.END)
+            for element in reversed(self.elements):
+                listbox.insert(tk.END, self._layer_name(element))
+            for element_id in self.selection_ids:
+                if element_id in self.layer_ids:
+                    listbox.selection_set(self.layer_ids.index(element_id))
+            if self.selected_id in self.layer_ids:
+                listbox.see(self.layer_ids.index(self.selected_id))
+        if self.workshop_active and self.__dict__.get("doc") is not None:
+            self.ws_thumb_stale.add(id(self.doc))
+            self._schedule_workshop_refresh()
 
-    def _layer_selected(self, _event=None):
+    def _layer_selected(self, _event=None, listbox=None):
         """Клік — один шар; Shift/Ctrl+клік — кілька шарів одразу."""
-        selection = self.layers_list.curselection()
+        listbox = listbox or self.layers_list
+        selection = listbox.curselection()
         if not selection:
             return
         ids = [self.layer_ids[index] for index in selection if index < len(self.layer_ids)]
         if not ids:
             return
         try:
-            active = self.layer_ids[self.layers_list.index("active")]
+            active = self.layer_ids[listbox.index("active")]
         except (tk.TclError, IndexError):
             active = None
         primary = active if active in ids else (self.selected_id if self.selected_id in ids else ids[0])
@@ -8068,6 +8657,10 @@ class LabelDesigner(tk.Tk):
         self._load_properties()
 
     def _show_property_frame(self, element_type):
+        shown = getattr(self, "shown_property_type", "none")
+        self.shown_property_type = element_type
+        if shown != element_type and hasattr(self, "props_scroll"):
+            self.props_scroll.to_top()  # інший тип елемента — показати панель з початку
         if element_type is None:
             self.element_panel.grid_remove()
             self.group_panel.grid_remove()
@@ -8081,12 +8674,14 @@ class LabelDesigner(tk.Tk):
         self.group_panel.grid_remove()
         self.element_panel.grid()
         if element_type == "text":
-            self.text_frame.grid()
-            self.image_frame.grid_remove()
+            self.text_section.frame.grid()
+            self.image_section.frame.grid_remove()
+            self.bw_section.frame.grid_remove()
             self.size_row.grid_remove()
         else:
-            self.text_frame.grid_remove()
-            self.image_frame.grid()
+            self.text_section.frame.grid_remove()
+            self.image_section.frame.grid()
+            self.bw_section.frame.grid()
             self.size_row.grid()
 
     def _schedule_live_apply(self, *_args):
@@ -8140,8 +8735,24 @@ class LabelDesigner(tk.Tk):
                 angle = self._normalize_angle(element.get("rotation", 0))
                 self.rotation_var.set(f"{angle:g}")
             self._show_property_frame(element["type"])
+            self._section_summaries(element)
         finally:
             self.loading_properties = False
+
+    def _section_summaries(self, element):
+        """Коротко в заголовках секцій — видно головне, навіть коли секцію згорнуто."""
+        width, height = self._element_size_mm(element)
+        self.geometry_section.set_summary(
+            f"X {mm_text(float(element.get('x', 0)))} · Y {mm_text(float(element.get('y', 0)))} · "
+            f"{mm_text(width)}×{mm_text(height)} мм"
+        )
+        if element.get("type") == "text":
+            style = ", жирний" if element.get("bold") else ""
+            self.text_section.set_summary(f"{element.get('font', 'Tahoma')} {element.get('size', 12)}{style}")
+        else:
+            kind = element.get("source_kind")
+            name = {"qr": "QR-код", "code128": "Штрихкод"}.get(kind) or Path(element.get("path", "")).name
+            self.image_section.set_summary(name if len(name) <= 26 else name[:25] + "…")
 
     def _text_box_edited(self, _event=None):
         """Поле «Текст» змінили — віддати значення далі, разом із переносами рядків."""
@@ -8720,8 +9331,10 @@ class LabelDesigner(tk.Tk):
                 continue
             if name:
                 self.custom_presets.append({"name": name, "width": width, "height": height})
-        if data.get("theme") in THEMES:
+        if data.get("theme") in THEMES and not THEMES[data["theme"]].get("hidden"):
             self.theme_name = data["theme"]
+        if isinstance(data.get("workshop_mode"), bool):
+            self.workshop_mode = data["workshop_mode"]
         if isinstance(data.get("version"), str):
             self.seen_version = data["version"]
         if isinstance(data.get("update_check"), bool):
@@ -8730,6 +9343,8 @@ class LabelDesigner(tk.Tk):
             self.ask_copies = data["ask_copies"]
         if isinstance(data.get("per_tab_copies"), bool):
             self.per_tab_copies = data["per_tab_copies"]
+        if isinstance(data.get("panel_sections"), dict):
+            self.panel_sections = {str(k): bool(v) for k, v in data["panel_sections"].items()}
         if isinstance(data.get("big_run_confirm"), bool):
             self.big_run_confirm = data["big_run_confirm"]
         try:
@@ -8767,12 +9382,14 @@ class LabelDesigner(tk.Tk):
         payload = {
             "custom": self.custom_presets,
             "last": {"width": LABEL_WIDTH_MM, "height": LABEL_HEIGHT_MM},
-            "theme": getattr(self, "theme_name", DEFAULT_THEME),
+            "theme": getattr(self, "base_theme", DEFAULT_THEME),
+            "workshop_mode": bool(getattr(self, "workshop_mode", False)),
             "recent": getattr(self, "recent_files", []),
             "version": APP_VERSION,
             "update_check": bool(getattr(self, "update_auto_check", True)),
             "ask_copies": bool(getattr(self, "ask_copies", False)),
             "per_tab_copies": bool(getattr(self, "per_tab_copies", False)),
+            "panel_sections": dict(getattr(self, "panel_sections", {})),
             "big_run_confirm": bool(getattr(self, "big_run_confirm", True)),
             "big_run_threshold": int(getattr(self, "big_run_threshold", BIG_RUN_DEFAULT)),
             "history_on": bool(getattr(self, "history_enabled", True)),
@@ -9419,6 +10036,8 @@ $items = @(
             "checking": "Перевірка принтера…",
         }[state]
         self.status_conn_label.configure(text=prefix + short, fg=color)
+        if self.__dict__.get("ws_dock") is not None:
+            self.ws_printer_state.configure(text=short if state != "ok" else "на зв'язку", fg=color)
 
     def _schedule_connection_check(self, *_args):
         self.connection_after_id = None
@@ -9997,14 +10616,18 @@ if ($queue) {{
             tip += f"\n{summary}" + (f"\nвостаннє {job['time']}" if job.get("time") else "")
         else:
             tip += "\nЩе нічого не друкували"
-        for name in ("repeat_tool_button", "repeat_panel_button", "repeat_card_button"):
+        if self.__dict__.get("ws_dock") is not None:
+            self.ws_last_label.configure(
+                text=(f"{job.get('time', '')} · {job.get('title', '')} × {self._job_total(job)}"
+                      if job else "ще не друкували"))
+        for name in ("repeat_tool_button", "repeat_panel_button", "repeat_card_button", "ws_repeat_button"):
             button = self.__dict__.get(name)
             if button is not None:
                 try:
                     button.state(["!disabled"] if enabled else ["disabled"])
                 except tk.TclError:
                     pass
-        for name in ("repeat_tool_tip", "repeat_panel_tip"):
+        for name in ("repeat_tool_tip", "repeat_panel_tip", "ws_repeat_tip"):
             hint = self.__dict__.get(name)
             if hint is not None:
                 hint.text = tip
