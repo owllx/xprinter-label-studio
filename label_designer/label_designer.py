@@ -2242,6 +2242,7 @@ class LabelDesigner(tk.Tk):
         self.update_cancelled = False
         self.update_progress_at = 0.0
         self.update_auto_check = True
+        self.ask_copies = False
         self.seen_version = ""
         self.update_window = None
         self.update_progress = None
@@ -2578,11 +2579,12 @@ class LabelDesigner(tk.Tk):
                 check.state(["disabled"])
             choices.append((doc, variable))
         row = len(self.documents) + 1
-        ttk.Label(frame, text="Копій кожної").grid(row=row, column=0, sticky="w", pady=(10, 0))
         copies_var = tk.IntVar(value=self.copies_var.get() or 1)
-        ttk.Spinbox(frame, from_=1, to=99, textvariable=copies_var, width=6).grid(
-            row=row, column=1, sticky="w", pady=(10, 0), padx=(6, 0)
-        )
+        if not self.ask_copies:
+            ttk.Label(frame, text="Копій кожної").grid(row=row, column=0, sticky="w", pady=(10, 0))
+            ttk.Spinbox(frame, from_=1, to=99, textvariable=copies_var, width=6).grid(
+                row=row, column=1, sticky="w", pady=(10, 0), padx=(6, 0)
+            )
         buttons = ttk.Frame(frame)
         buttons.grid(row=row + 1, column=0, columnspan=3, sticky="ew", pady=(14, 0))
 
@@ -2596,13 +2598,19 @@ class LabelDesigner(tk.Tk):
             if not selected:
                 messagebox.showwarning("Друк", "Позначте хоча б одну вкладку з елементами", parent=dialog)
                 return
-            try:
-                copies = int(copies_var.get())
-                if not 1 <= copies <= 99:
-                    raise ValueError
-            except (ValueError, tk.TclError):
-                messagebox.showerror("Друк", "Кількість копій має бути від 1 до 99", parent=dialog)
-                return
+            if self.ask_copies:
+                copies = simpledialog.askinteger("Друк", f"Вкладок: {len(selected)}. Скільки копій кожної? (1–99)",
+                                                 parent=dialog, initialvalue=1, minvalue=1, maxvalue=99)
+                if copies is None:
+                    return
+            else:
+                try:
+                    copies = int(copies_var.get())
+                    if not 1 <= copies <= 99:
+                        raise ValueError
+                except (ValueError, tk.TclError):
+                    messagebox.showerror("Друк", "Кількість копій має бути від 1 до 99", parent=dialog)
+                    return
             dialog.destroy()
             self._print_documents(selected, copies)
 
@@ -3501,6 +3509,36 @@ class LabelDesigner(tk.Tk):
 
     # ---- Версія та оновлення з GitHub ---------------------------------------------------
 
+    def _copies_mode_changed(self):
+        self.ask_copies = self.ask_copies_var.get() == "ask"
+        self._apply_copies_mode()
+        self._save_size_presets()
+
+    def _apply_copies_mode(self):
+        state = ["disabled"] if self.ask_copies else ["!disabled"]
+        for widget in getattr(self, "copies_widgets", []):
+            try:
+                widget.state(state)
+            except tk.TclError:
+                pass
+
+    def _ask_copies(self, title="Друк", parent=None, total_hint=""):
+        """Кількість копій: з поля або, в режимі «питати», вручну після кожного натискання друку."""
+        if not self.ask_copies:
+            try:
+                copies = int(self.copies_var.get())
+            except (ValueError, tk.TclError):
+                copies = 0
+            if not 1 <= copies <= 99:
+                messagebox.showerror(title, "Кількість копій має бути від 1 до 99", parent=parent or self)
+                return None
+            return copies
+        prompt = "Скільки копій надрукувати? (1–99)"
+        if total_hint:
+            prompt = f"{total_hint}\n\n{prompt}"
+        return simpledialog.askinteger(title, prompt, parent=parent or self,
+                                       initialvalue=1, minvalue=1, maxvalue=99)
+
     def _toggle_auto_update(self):
         self.update_auto_check = bool(self.update_auto_var.get())
         self._save_size_presets()
@@ -3889,6 +3927,15 @@ class LabelDesigner(tk.Tk):
         ttk.Label(print_box, text="Перед друком перевіряє, чи все вміщається. Якщо щось\n"
                                   "вилазить за край — спитає, бо принтер це обріже.",
                   style="Hint.TLabel", justify="left").pack(anchor="w", pady=(6, 0))
+
+        copies_box = ttk.LabelFrame(body, text="Кількість наліпок", padding=10)
+        copies_box.pack(fill="x", pady=(10, 0))
+        ttk.Radiobutton(copies_box, text="Задавати заздалегідь (поле «×» біля кнопки друку)",
+                        value="fixed", variable=self.ask_copies_var,
+                        command=self._copies_mode_changed).pack(anchor="w")
+        ttk.Radiobutton(copies_box, text="Питати кількість після кожного натискання «Друкувати»",
+                        value="ask", variable=self.ask_copies_var,
+                        command=self._copies_mode_changed).pack(anchor="w", pady=(4, 0))
 
         history = ttk.LabelFrame(body, text="Історія друку", padding=10)
         history.pack(fill="x", pady=(10, 0))
@@ -4440,6 +4487,8 @@ class LabelDesigner(tk.Tk):
         self.history_on_var = tk.BooleanVar(value=self.history_enabled)
         self.history_limit_var = tk.IntVar(value=self.history_limit)
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
+        self.ask_copies_var = tk.StringVar(value="ask" if self.ask_copies else "fixed")
+        self.copies_widgets = []
         self._build_header()
 
         # ---- Панель інструментів (один рядок) --------------------------------------------
@@ -4450,7 +4499,9 @@ class LabelDesigner(tk.Tk):
         copies = ttk.Spinbox(toolbar, from_=1, to=99, textvariable=self.copies_var, width=3, justify="center")
         copies.pack(side="right", padx=(2, 0))
         ToolTip(copies, "Кількість копій")
-        ttk.Label(toolbar, text="×", style="Hint.TLabel").pack(side="right")
+        times = ttk.Label(toolbar, text="×", style="Hint.TLabel")
+        times.pack(side="right")
+        self.copies_widgets.append(copies)
         self._separator(toolbar, side="right")
         self._tool_button(toolbar, "⚙", self._open_size_presets_dialog, "Власні розміри наліпок",
                           side="right")
@@ -4893,9 +4944,10 @@ class LabelDesigner(tk.Tk):
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 6)
         )
         ttk.Label(job, text="Кількість копій").grid(row=1, column=0, sticky="w")
-        ttk.Spinbox(job, from_=1, to=99, textvariable=self.copies_var, width=8).grid(
-            row=1, column=1, sticky="e"
-        )
+        job_copies = ttk.Spinbox(job, from_=1, to=99, textvariable=self.copies_var, width=8)
+        job_copies.grid(row=1, column=1, sticky="e")
+        self.copies_widgets.append(job_copies)
+        self.after_idle(self._apply_copies_mode)
         self.print_button = ttk.Button(
             job,
             text="ДРУКУВАТИ",
@@ -7585,6 +7637,8 @@ class LabelDesigner(tk.Tk):
             self.seen_version = data["version"]
         if isinstance(data.get("update_check"), bool):
             self.update_auto_check = data["update_check"]
+        if isinstance(data.get("ask_copies"), bool):
+            self.ask_copies = data["ask_copies"]
         for key, attribute in (("history_on", "history_enabled"),
                                ("guides_v", "guides_vertical"),
                                ("guides_h", "guides_horizontal"),
@@ -7620,6 +7674,7 @@ class LabelDesigner(tk.Tk):
             "recent": getattr(self, "recent_files", []),
             "version": APP_VERSION,
             "update_check": bool(getattr(self, "update_auto_check", True)),
+            "ask_copies": bool(getattr(self, "ask_copies", False)),
             "history_on": bool(getattr(self, "history_enabled", True)),
             "history_limit": int(getattr(self, "history_limit", PRINT_HISTORY_DEFAULT)),
             "guides_v": bool(getattr(self, "guides_vertical", False)),
@@ -8529,9 +8584,6 @@ if ($queue) {{
                 raise ValueError("CSV не містить рядків даних")
             if not rows[0].keys():
                 raise ValueError("CSV не містить заголовків колонок")
-            copies = int(self.copies_var.get())
-            if not 1 <= copies <= 99:
-                raise ValueError("Кількість копій має бути від 1 до 99")
         except Exception as exc:
             messagebox.showerror("Серійний друк", str(exc))
             return
@@ -8547,6 +8599,9 @@ if ($queue) {{
         if not self._confirm_outside(self._outside_elements(self.elements), title="Серійний друк"):
             return
 
+        copies = self._ask_copies("Серійний друк", total_hint=f"Рядків у CSV: {len(layouts)}. Копій кожного рядка:")
+        if copies is None:
+            return
         total = len(layouts) * copies
         if not messagebox.askyesno(
             "Серійний друк",
@@ -8620,12 +8675,8 @@ if ($queue) {{
             )
             self._schedule_connection_check()
             return
-        try:
-            copies = int(self.copies_var.get())
-            if not 1 <= copies <= 99:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Друк", "Кількість копій має бути від 1 до 99")
+        copies = self._ask_copies("Друк")
+        if copies is None:
             return
         for element in self.elements:
             if not element.get("visible", True):
