@@ -70,7 +70,9 @@ for index, (align, valign, angle, text) in enumerate(CASES):
     got = tuple(value / SCALE for value in ink) if ink else None
     print(png.stem, "рамка", [round(v, 2) for v in box], "друк", got)
     # Літери трохи менші за рамку рядка, але не мають вилазити з неї чи з'їжджати від обраного боку.
-    ok = got is not None and all((got[i] >= box[i] - 0.4 and got[i + 2] <= box[i + 2] + 0.4) for i in (0, 1))
+    # Звичайний лівий текст друкується, як і завжди, з власним відступом GDI+ (до 1/6 кегля праворуч).
+    spare = 1.3 if align == "left" and not angle else 0.4
+    ok = got is not None and all((got[i] >= box[i] - 0.4 and got[i + 2] <= box[i + 2] + spare) for i in (0, 1))
     if ok and angle == 0:
         ok = {"left": abs(got[0] - box[0]) < 1.2, "right": abs(got[2] - box[2]) < 0.5,
               "center": abs((got[0] + got[2]) - (box[0] + box[2])) < 0.6}[align]
