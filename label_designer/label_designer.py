@@ -538,6 +538,19 @@ def render_icon(name, color, size=18):
                 else:
                     top = 12.0 - length / 2
                 bar(left, top, left + 5.0, top + length)
+    elif name.startswith("text_"):
+        # Кнопки вирівнювання тексту — як у таблицях: рядки до боку або стос рядків до краю.
+        kind = name[5:]
+        if kind in ("left", "center", "right"):
+            for y, length in ((5.0, 18.0), (9.7, 11.0), (14.4, 18.0), (19.1, 11.0)):
+                left = {"left": 3.0, "center": 12.0 - length / 2, "right": 21.0 - length}[kind]
+                line((left, y), (left + length, y))
+        else:
+            edge, rows = {"top": (3.4, (8.4, 13.2)), "middle": (12.0, (7.0, 17.0)),
+                          "bottom": (20.6, (15.6, 10.8))}[kind]
+            line((3.0, edge), (21.0, edge))
+            for y in rows:
+                line((8.0, y), (16.0, y))
     elif name == "dist_h":
         line((3.0, 4.0), (3.0, 20.0))
         line((21.0, 4.0), (21.0, 20.0))
@@ -2583,6 +2596,7 @@ class LabelDesigner(tk.Tk):
         self.recent_files = []
         self.image_size_cache = {}
         self.bitmap_cache = {}
+        self.text_size_cache = {}
         self.adjust_compare = False
         self.photo_processors = {}
         self.photo_outputs = {}
@@ -3654,6 +3668,8 @@ class LabelDesigner(tk.Tk):
                     font=(UI_FONT, 9, "bold"), border_color=soft)
         flat_button("ChipOn.TButton", (10, 3), c["accent_soft"], accent, c["accent_soft"], c["pressed"],
                     font=(UI_FONT, 9, "bold"), border_color=accent)
+        flat_button("ToolOn.TButton", (8, 5), c["accent_soft"], c["text"], c["accent_soft"], c["pressed"],
+                    border_color=accent, relief="raised")
         flat_button("Primary.TButton", (18, 8), accent, c["accent_text"], c["accent_hover"],
                     c["accent_pressed"], font=(UI_FONT, 10, "bold"))
         flat_button("Ghost.TButton", (14, 8), panel, c["text"], soft, c["pressed"], border_color=border)
@@ -4160,7 +4176,8 @@ class LabelDesigner(tk.Tk):
         ("Рамка мишею", "виділити кілька елементів (з порожнього місця)"),
         ("Ctrl+A · Esc", "виділити все · зняти виділення"),
         ("Стрілки", "зсув на 0,1 мм (Shift — 0,5 мм)"),
-        ("Коліщатко над фото", "повернути вибране фото на 1° (Shift — 15°)"),
+        ("Маркер ↻ над елементом", "повернути текст чи фото на будь-який кут (Shift — крок 15°)"),
+        ("Коліщатко над елементом", "повернути вибраний текст чи фото на 1° (Shift — 15°)"),
         ("Ctrl+R · Ctrl+Shift+R", "повернути на 90° за / проти годинникової"),
         ("Ctrl + коліщатко", "масштаб перегляду"),
         ("Подвійний клік", "текст — редагувати, фото — редактор фото"),
@@ -5762,7 +5779,7 @@ class LabelDesigner(tk.Tk):
                 if element.get("type") == "text":
                     px = float(element.get("size", 10)) * scale * 25.4 / 72
                     font = self._thumb_font(element.get("font"), px, element.get("bold"))
-                    draw.text((x, y), str(element.get("text", "")), fill="black", font=font)
+                    self._draw_thumb_text(image, draw, element, x, y, scale, font)
                 else:
                     box = (max(1, round(float(element.get("width", 1)) * scale)),
                            max(1, round(float(element.get("height", 1)) * scale)))
@@ -5771,6 +5788,26 @@ class LabelDesigner(tk.Tk):
             except Exception:
                 continue
         return ImageOps.expand(image, border=1, fill="#c9d2dc")
+
+    def _draw_thumb_text(self, image, draw, element, x, y, scale, font):
+        """Текст мініатюри з тим самим вирівнюванням рядків і поворотом, що й на наліпці."""
+        text = str(element.get("text", ""))
+        align = self._text_align(element)
+        angle = self._normalize_angle(element.get("rotation", 0))
+        part = self.ALIGN_PARTS[align]
+        anchor = {"left": "la", "center": "ma", "right": "ra"}[align]
+        width, height = (value * scale for value in self._text_size_mm(element))
+        if not angle:
+            draw.text((x + width * part, y), text, fill="black", font=font, align=align, anchor=anchor)
+            return
+        pad = 4
+        mask = Image.new("L", (max(1, round(width)) + 2 * pad, max(1, round(height)) + 2 * pad), 0)
+        ImageDraw.Draw(mask).text((pad + width * part, pad), text, fill=255, font=font,
+                                  align=align, anchor=anchor)
+        mask = mask.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+        extent_w, extent_h = self._rotated_extent(width, height, angle)
+        image.paste("black", (round(x + (extent_w - mask.width) / 2),
+                              round(y + (extent_h - mask.height) / 2)), mask)
 
     def _history_source(self, doc=None):
         """Макет із вбудованими картинками — для історії друку (None, якщо історію вимкнено)."""
@@ -5995,7 +6032,7 @@ class LabelDesigner(tk.Tk):
         menu.delete(0, "end")
         chosen = self._selected_elements()
         if chosen:
-            images = [element for element in chosen if element.get("type") == "image"]
+            has_images = any(element.get("type") == "image" for element in chosen)
             menu.add_command(label="Копіювати", accelerator="Ctrl+C", command=self._copy_selected)
             menu.add_command(label="Дублювати", accelerator="Ctrl+D", command=self._duplicate_selected)
             menu.add_command(label="Видалити", accelerator="Del", command=self._delete_selected)
@@ -6012,12 +6049,14 @@ class LabelDesigner(tk.Tk):
             menu.add_command(label="Нагору (над іншими)", command=self._bring_front)
             locked = all(element.get("locked") for element in chosen)
             menu.add_command(label="Розблокувати" if locked else "Заблокувати", command=self._toggle_selected_lock)
-            if images:
-                menu.add_separator()
-                menu.add_command(label="Повернути ⟳ 90°", accelerator="Ctrl+R",
-                                 command=lambda: self._rotate_selected(90))
-                menu.add_command(label="Повернути ⟲ 90°", accelerator="Ctrl+Shift+R",
-                                 command=lambda: self._rotate_selected(-90))
+            menu.add_separator()
+            menu.add_command(label="Повернути ⟳ 90°", accelerator="Ctrl+R",
+                             command=lambda: self._rotate_selected(90))
+            menu.add_command(label="Повернути ⟲ 90°", accelerator="Ctrl+Shift+R",
+                             command=lambda: self._rotate_selected(-90))
+            if any(self._has_transform(element) for element in chosen):
+                menu.add_command(label="Скинути поворот", command=self._reset_image_transform)
+            if has_images:
                 menu.add_command(label="Віддзеркалити ⇆", command=lambda: self._flip_selected("h"))
                 if len(chosen) == 1:
                     menu.add_command(label="Редактор фото…", command=self._open_photo_editor)
@@ -6321,6 +6360,44 @@ class LabelDesigner(tk.Tk):
         ToolTip(size_spin, "Кегль, pt")
         self.bold_var = tk.BooleanVar()
         ttk.Checkbutton(self.text_frame, text="Жирний", variable=self.bold_var).grid(row=1, column=2, sticky="w")
+        # Вирівнювання — шість кнопок, як в Excel: «клітинка» тут — уся наліпка.
+        align_row = ttk.Frame(self.text_frame)
+        align_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        self.text_align_buttons = {}
+        for column, (axis, value, tip) in enumerate((
+            ("align", "left", "До лівого краю"),
+            ("align", "center", "По центру"),
+            ("align", "right", "До правого краю"),
+            ("valign", "top", "До верху"),
+            ("valign", "middle", "Посередині"),
+            ("valign", "bottom", "До низу"),
+        )):
+            button = self._icon_button(
+                align_row, f"text_{value}", lambda a=axis, v=value: self._align_text(a, v),
+                f"{tip} наліпки. Текст тримається там і тоді, коли його змінити", pack=False,
+            )
+            button.grid(row=0, column=column, sticky="ew", padx=(7 if column == 3 else 1, 1))
+            align_row.columnconfigure(column, weight=1)
+            self.text_align_buttons[(axis, value)] = button
+        self.rotation_var = tk.StringVar(value="0")
+        text_turn = ttk.Frame(self.text_frame)
+        text_turn.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        text_turn.columnconfigure(1, weight=1)
+        ttk.Label(text_turn, text="Кут, °").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Spinbox(text_turn, from_=0, to=359, increment=1, wrap=True, textvariable=self.rotation_var,
+                    width=5).grid(row=0, column=1, sticky="ew", padx=(0, 4))
+        for column, (text, command, tip) in enumerate((
+            ("⟲", lambda: self._rotate_selected(-90), "Повернути проти годинникової (Ctrl+Shift+R)"),
+            ("⟳", lambda: self._rotate_selected(90), "Повернути за годинниковою (Ctrl+R)"),
+            ("0°", self._reset_image_transform, "Скинути поворот"),
+        ), start=2):
+            button = ttk.Button(text_turn, text=text, command=command, style="Tool.TButton")
+            button.grid(row=0, column=column, padx=1)
+            ToolTip(button, tip)
+        ttk.Label(self.text_frame, text="Будь-який кут — маркер ↻ над текстом або коліщатко миші над ним "
+                                        "(1°, Shift — 15°)",
+                  style="Hint.TLabel", wraplength=300).grid(row=4, column=0, columnspan=3, sticky="w",
+                                                            pady=(4, 0))
 
         # Фото (і QR, і штрихкод — це теж картинки)
         self.image_section = self._section(self.element_panel, "image", "Фото")
@@ -6356,7 +6433,6 @@ class LabelDesigner(tk.Tk):
         angle_row.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         angle_row.columnconfigure(1, weight=1)
         ttk.Label(angle_row, text="Кут, °").grid(row=0, column=0, sticky="w", padx=(0, 6))
-        self.rotation_var = tk.StringVar(value="0")
         ttk.Spinbox(angle_row, from_=0, to=359, increment=1, wrap=True, textvariable=self.rotation_var,
                     width=6).grid(row=0, column=1, sticky="ew")
         ttk.Button(angle_row, text="Скинути", command=self._reset_image_transform, style="Tool.TButton").grid(
@@ -7287,7 +7363,7 @@ class LabelDesigner(tk.Tk):
             step = -1 if event.delta > 0 else 1
         if event.state & 0x0004:
             return self._zoom_step(-step)
-        # Над вибраним фото коліщатко повертає його (вгору — за годинниковою).
+        # Над вибраним текстом чи фото коліщатко повертає його (вгору — за годинниковою).
         if self._wheel_rotate(event, -step, big=bool(event.state & 0x0001)):
             return "break"
         self.canvas_view.yview_scroll(step, "units")
@@ -7439,10 +7515,10 @@ class LabelDesigner(tk.Tk):
         else:
             name = Path(element.get("path", "Зображення")).name
         transform = ""
+        angle = self._normalize_angle(element.get("rotation", 0))
+        if angle:
+            transform += f" ↻{angle:g}°"
         if element.get("type") == "image":
-            angle = self._normalize_angle(element.get("rotation", 0))
-            if angle:
-                transform += f" ↻{angle:g}°"
             if element.get("flip_h"):
                 transform += " ⇆"
             if element.get("flip_v"):
@@ -7679,17 +7755,7 @@ class LabelDesigner(tk.Tk):
             return
         self._record_history()
 
-        if element["type"] == "image":
-            element_width_mm = float(element["width"])
-            element_height_mm = float(element["height"])
-        else:
-            item = self.canvas_items.get(element["id"])
-            bbox = self.canvas.bbox(item) if item else None
-            if not bbox:
-                return
-            element_width_mm = (bbox[2] - bbox[0]) / PX_PER_MM
-            element_height_mm = (bbox[3] - bbox[1]) / PX_PER_MM
-
+        element_width_mm, element_height_mm = self._element_size_mm(element)
         if horizontal:
             element["x"] = round((LABEL_WIDTH_MM - element_width_mm) / 2, 2)
         if vertical:
@@ -7752,10 +7818,11 @@ class LabelDesigner(tk.Tk):
                     px_height = max(7, round(element["size"] * (PX_PER_MM * 25.4) / 72))
                     style = "bold" if element.get("bold") else "normal"
                     item = self.canvas.create_text(
-                        mm_to_px(element["x"]),
-                        mm_to_px(element["y"]),
+                        *self._canvas_point(element),
                         text=element["text"],
-                        anchor="nw",
+                        anchor=self._text_anchor(element),
+                        justify=self._text_align(element),
+                        angle=-self._normalize_angle(element.get("rotation", 0)),
                         fill="black",
                         font=(element.get("font", "Tahoma"), -px_height, style),
                         tags=("element", element["id"]),
@@ -7825,7 +7892,7 @@ class LabelDesigner(tk.Tk):
                     fill="#ffffff", outline=COLORS["selection"], width=2,
                     tags=("selection", "resize_handle", f"resize_{direction}"),
                 )
-            if element and element.get("type") == "image":
+            if element:
                 # Круглий маркер повороту: над рамкою, а якщо там немає місця — під нею.
                 canvas_height = self.canvas.winfo_height() or mm_to_px(LABEL_HEIGHT_MM)
                 if top - 24 >= 8:
@@ -7949,38 +8016,100 @@ class LabelDesigner(tk.Tk):
         self._draw_selection()
         self._load_properties()
 
+    # ---- Геометрія тексту: вирівнювання й поворот ---------------------------------------
+    # x, y тексту — лівий верхній кут його видимої рамки (уже поверненої), як і у фото.
+    # align / valign кажуть, яка точка рамки стоїть на місці, коли текст росте чи коротшає.
+
+    ALIGN_PARTS = {"left": 0.0, "center": 0.5, "right": 1.0}
+    VALIGN_PARTS = {"top": 0.0, "middle": 0.5, "bottom": 1.0}
+
+    @classmethod
+    def _text_align(cls, element):
+        align = element.get("align")
+        return align if align in cls.ALIGN_PARTS else "left"
+
+    def _text_anchor(self, element):
+        if self._normalize_angle(element.get("rotation", 0)):
+            return "center"
+        return {"left": "nw", "center": "n", "right": "ne"}[self._text_align(element)]
+
+    def _canvas_point(self, element):
+        """Точка полотна, до якої прив'язано елемент (для тексту залежить від вирівнювання)."""
+        x, y = float(element["x"]), float(element["y"])
+        if element.get("type") == "text":
+            if self._normalize_angle(element.get("rotation", 0)):
+                width, height = self._element_size_mm(element)
+                x, y = x + width / 2, y + height / 2
+            elif self._text_align(element) != "left":
+                x += self._element_size_mm(element)[0] * self.ALIGN_PARTS[self._text_align(element)]
+        return mm_to_px(x), mm_to_px(y)
+
+    def _keep_text_anchor(self, element, old_size):
+        """Текст змінив розмір — лишити на місці його лівий край, центр або правий край."""
+        width, height = self._element_size_mm(element)
+        part_x = self.ALIGN_PARTS[self._text_align(element)]
+        part_y = self.VALIGN_PARTS.get(element.get("valign"), 0.0)
+        if part_x:
+            element["x"] = round(float(element["x"]) + (old_size[0] - width) * part_x, 2)
+        if part_y:
+            element["y"] = round(float(element["y"]) + (old_size[1] - height) * part_y, 2)
+
+    def _align_text(self, axis, value):
+        """Кнопки вирівнювання, як в Excel: рядки — до обраного боку, а сам текст — до краю наліпки."""
+        element = self._element()
+        if not element or self._multi() or element.get("type") != "text":
+            return
+        if element.get("locked"):
+            self.status_var.set("Елемент заблоковано — спершу розблокуйте")
+            return
+        self._record_history()
+        element[axis] = value
+        width, height = self._element_size_mm(element)
+        if axis == "align":
+            part, size, total, key = self.ALIGN_PARTS[value], width, LABEL_WIDTH_MM, "x"
+        else:
+            part, size, total, key = self.VALIGN_PARTS[value], height, LABEL_HEIGHT_MM, "y"
+        # Якщо текст ширший за наліпку, край усе одно тримаємо той, який обрали.
+        element[key] = round(SAFE_MARGIN_MM + (total - 2 * SAFE_MARGIN_MM - size) * part, 2)
+        self._render_all()
+        self._load_properties()
+        names = {"left": "до лівого краю", "center": "по центру", "right": "до правого краю",
+                 "top": "до верху", "middle": "посередині", "bottom": "до низу"}
+        self.status_var.set(f"Текст вирівняно {names[value]} наліпки")
+
+    def _refresh_text_align_buttons(self, element):
+        current = {"align": self._text_align(element), "valign": element.get("valign")}
+        for (axis, value), button in self.text_align_buttons.items():
+            button.configure(style="ToolOn.TButton" if current[axis] == value else "Tool.TButton")
+
     def _element_size_mm(self, element):
+        """Видима рамка елемента в міліметрах (для поверненого — разом із поворотом)."""
         if element.get("type") == "image":
             return float(element.get("width", 0)), float(element.get("height", 0))
-        item = self.canvas_items.get(element.get("id"))
-        bbox = self.canvas.bbox(item) if item else None
-        if not bbox:
-            return 0.0, 0.0
-        return (bbox[2] - bbox[0]) / PX_PER_MM, (bbox[3] - bbox[1]) / PX_PER_MM
+        width, height = self._text_size_mm(element)
+        return self._rotated_extent(width, height, self._normalize_angle(element.get("rotation", 0)))
 
     def _text_size_mm(self, element):
-        """Розмір тексту в міліметрах без полотна — працює і для закритих вкладок."""
-        px_height = max(7, round(float(element.get("size", 10)) * (PX_PER_MM * 25.4) / 72))
+        """Розмір неповернутого тексту в міліметрах — однаковий за будь-якого масштабу перегляду."""
+        key = (element.get("font", "Tahoma"), str(element.get("size", 10)), bool(element.get("bold")),
+               str(element.get("text", "")))
+        cached = self.text_size_cache.get(key)
+        if cached is not None:
+            return cached
+        resolution = 40.0  # пікселів на міліметр: досить, щоб округлення шрифта не було помітним
         try:
-            font = tkfont.Font(
-                family=element.get("font", "Tahoma"), size=-px_height,
-                weight="bold" if element.get("bold") else "normal",
-            )
-            lines = str(element.get("text", "")).split("\n")
+            px_height = max(7, round(float(key[1]) * (resolution * 25.4) / 72))
+            font = tkfont.Font(family=key[0], size=-px_height, weight="bold" if key[2] else "normal")
+            lines = key[3].split("\n")
             width = max((font.measure(line) for line in lines), default=0)
             height = font.metrics("linespace") * max(1, len(lines))
         except (tk.TclError, ValueError):
             return 0.0, 0.0
-        return width / PX_PER_MM, height / PX_PER_MM
-
-    def _element_extent_mm(self, element):
-        """Розмір елемента в міліметрах: із полотна, а якщо його там немає — порахований."""
-        width, height = self._element_size_mm(element)
-        if width or height:
-            return width, height
-        if element.get("type") == "text":
-            return self._text_size_mm(element)
-        return 0.0, 0.0
+        size = width / resolution, height / resolution
+        while len(self.text_size_cache) > 400:
+            self.text_size_cache.pop(next(iter(self.text_size_cache)))
+        self.text_size_cache[key] = size
+        return size
 
     def _short_name(self, element):
         """Коротка назва елемента для повідомлень."""
@@ -8003,7 +8132,7 @@ class LabelDesigner(tk.Tk):
         for element in elements:
             if not element.get("visible", True):
                 continue
-            width, height = self._element_extent_mm(element)
+            width, height = self._element_size_mm(element)
             x, y = float(element.get("x", 0)), float(element.get("y", 0))
             if (x < -tolerance or y < -tolerance
                     or x + width > label_width + tolerance
@@ -8400,7 +8529,7 @@ class LabelDesigner(tk.Tk):
             element["y"] = round(oy + shift_y, 2)
             item = self.canvas_items.get(element["id"])
             if item:
-                self.canvas.coords(item, mm_to_px(element["x"]), mm_to_px(element["y"]))
+                self.canvas.coords(item, *self._canvas_point(element))
         self._draw_selection()
         self._draw_guides(guides)
         self._load_properties()
@@ -8421,7 +8550,7 @@ class LabelDesigner(tk.Tk):
             element = self._element()
             if element:
                 self.status_var.set(
-                    f"Зображення повернуто на {self._normalize_angle(element.get('rotation', 0)):g}°"
+                    f"Елемент повернуто на {self._normalize_angle(element.get('rotation', 0)):g}°"
                 )
         self.drag_start = None
         self.drag_origin = None
@@ -8482,6 +8611,13 @@ class LabelDesigner(tk.Tk):
             return
         px_height = max(7, round(element["size"] * (PX_PER_MM * 25.4) / 72))
         style = "bold" if element.get("bold") else "normal"
+        if self._normalize_angle(element.get("rotation", 0)):
+            # Повернений текст редагуємо рівно, поверх його середини.
+            width, height = (mm_to_px(value) for value in self._text_size_mm(element))
+            middle_x, middle_y = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+            left = max(0, min(middle_x - width / 2, mm_to_px(LABEL_WIDTH_MM) - width))
+            top = max(0, min(middle_y - height / 2, mm_to_px(LABEL_HEIGHT_MM) - height))
+            bbox = tuple(round(value) for value in (left, top, left + width, top + height))
         text = element.get("text", "")
         editor = tk.Text(
             self.canvas,
@@ -8496,7 +8632,8 @@ class LabelDesigner(tk.Tk):
             padx=2,
             pady=1,
         )
-        editor.insert("1.0", text)
+        editor.tag_configure("align", justify=self._text_align(element))
+        editor.insert("1.0", text, "align")
         editor.place(
             x=max(0, bbox[0] - 2),
             y=max(0, bbox[1] - 2),
@@ -8529,21 +8666,35 @@ class LabelDesigner(tk.Tk):
         editor.bind("<Control-Return>", newline)
         editor.bind("<Escape>", lambda _event: self._finish_inline_edit(commit=False))
         editor.bind("<FocusOut>", lambda _event: self._finish_inline_edit(commit=True))
-        editor.bind("<KeyRelease>", lambda _event: self._grow_inline_editor())
+        def typed(_event=None):
+            editor.tag_add("align", "1.0", "end")
+            self._grow_inline_editor()
+
+        editor.bind("<KeyRelease>", typed)
         self._grow_inline_editor()
         self.status_var.set("Текст: Enter — зберегти, Shift+Enter — новий рядок, Esc — скасувати")
 
     def _grow_inline_editor(self):
-        """Поле редагування росте вниз, коли рядків більшає."""
+        """Поле редагування росте вниз і вшир за текстом, тримаючись боку вирівнювання."""
         editor = self.inline_editor
         if not editor:
             return
         try:
             lines = int(str(editor.index("end-1c")).split(".")[0])
-            line_height = tkfont.Font(font=editor.cget("font")).metrics("linespace")
-        except (tk.TclError, ValueError):
+            font = tkfont.Font(font=editor.cget("font"))
+            line_height = font.metrics("linespace")
+            needed = max(font.measure(line) for line in editor.get("1.0", "end-1c").split("\n")) + 16
+            place = editor.place_info()
+            left, width = int(place["x"]), int(place["width"])
+        except (tk.TclError, ValueError, KeyError):
             return
-        editor.place_configure(height=max(26, lines * line_height + 10))
+        limit = mm_to_px(LABEL_WIDTH_MM)
+        element = self._element(self.inline_element_id)
+        if needed > width and element:
+            grown = max(width, min(needed, limit))
+            left -= (grown - width) * self.ALIGN_PARTS[self._text_align(element)]
+            left, width = round(max(0, min(left, limit - grown))), grown
+        editor.place_configure(x=left, width=width, height=max(26, lines * line_height + 10))
 
     def _finish_inline_edit(self, commit=True):
         editor = self.inline_editor
@@ -8560,7 +8711,9 @@ class LabelDesigner(tk.Tk):
         if commit and element and element.get("type") == "text":
             if value != original_text:
                 self._record_history()
+            old_size = self._element_size_mm(element)
             element["text"] = value
+            self._keep_text_anchor(element, old_size)
         self._render_all()
         self._load_properties()
         self.status_var.set("Текст змінено" if commit else "Редагування скасовано")
@@ -8722,6 +8875,7 @@ class LabelDesigner(tk.Tk):
                 self.font_var.set(element.get("font", "Tahoma"))
                 self.size_var.set(str(element.get("size", 12)))
                 self.bold_var.set(bool(element.get("bold")))
+                self._refresh_text_align_buttons(element)
             else:
                 lock_suffix = " (заблоковано)" if element.get("locked") else ""
                 self.type_var.set("Фото / картинка" + lock_suffix)
@@ -8732,8 +8886,7 @@ class LabelDesigner(tk.Tk):
                     self.image_path_var.set(f"{kind}: {element.get('code_value', '')}")
                 else:
                     self.image_path_var.set(f"Файл: {Path(element['path']).name}")
-                angle = self._normalize_angle(element.get("rotation", 0))
-                self.rotation_var.set(f"{angle:g}")
+            self.rotation_var.set(f"{self._normalize_angle(element.get('rotation', 0)):g}")
             self._show_property_frame(element["type"])
             self._section_summaries(element)
         finally:
@@ -8748,7 +8901,10 @@ class LabelDesigner(tk.Tk):
         )
         if element.get("type") == "text":
             style = ", жирний" if element.get("bold") else ""
-            self.text_section.set_summary(f"{element.get('font', 'Tahoma')} {element.get('size', 12)}{style}")
+            angle = self._normalize_angle(element.get("rotation", 0))
+            turn = f", ↻{angle:g}°" if angle else ""
+            self.text_section.set_summary(
+                f"{element.get('font', 'Tahoma')} {element.get('size', 12)}{style}{turn}")
         else:
             kind = element.get("source_kind")
             name = {"qr": "QR-код", "code128": "Штрихкод"}.get(kind) or Path(element.get("path", "")).name
@@ -8799,10 +8955,10 @@ class LabelDesigner(tk.Tk):
                 })
                 if values["width"] <= 0 or values["height"] <= 0:
                     raise ValueError("Розмір зображення має бути більшим за нуль")
-                rotation_text = self.rotation_var.get().strip().replace(",", ".")
-                if not rotation_text:
-                    raise ValueError("Вкажіть кут повороту")
-                new_rotation = self._normalize_angle(float(rotation_text))
+            rotation_text = self.rotation_var.get().strip().replace(",", ".")
+            if not rotation_text:
+                raise ValueError("Вкажіть кут повороту")
+            new_rotation = self._normalize_angle(float(rotation_text))
         except ValueError as exc:
             if show_error:
                 messagebox.showerror("Властивості", str(exc))
@@ -8815,16 +8971,27 @@ class LabelDesigner(tk.Tk):
         if not changed and not rotation_changed:
             return True
         self._record_history()
+        old_size = self._element_size_mm(element)
         element.update(values)
+        if element["type"] == "text":
+            self._keep_text_anchor(element, old_size)
         if rotation_changed:
             self._set_image_rotation(element, new_rotation)
         self._render_all()
         if rotation_changed:
             self._load_properties()
+        elif (element["x"], element["y"]) != (values["x"], values["y"]):
+            # Оновлюємо лише координати: решту полів людина може саме зараз набирати.
+            self.loading_properties = True
+            try:
+                self.x_var.set(str(element["x"]))
+                self.y_var.set(str(element["y"]))
+            finally:
+                self.loading_properties = False
         self.status_var.set("Зміни застосовано автоматично")
         return True
 
-    # ---- Поворот і віддзеркалення зображень ---------------------------------------------
+    # ---- Поворот тексту й зображень, віддзеркалення зображень ---------------------------------------------
 
     @staticmethod
     def _normalize_angle(angle):
@@ -8975,6 +9142,14 @@ class LabelDesigner(tk.Tk):
     def _set_image_rotation(self, element, angle, center=None):
         """Задати кут; рамка підлаштовується під повернуту картинку, центр лишається на місці."""
         new_angle = self._normalize_angle(angle)
+        if element.get("type") == "text":
+            if center is None:
+                center = self._element_center_mm(element)
+            element["rotation"] = new_angle
+            width, height = self._element_size_mm(element)
+            element["x"] = round(center[0] - width / 2, 2)
+            element["y"] = round(center[1] - height / 2, 2)
+            return
         old_angle = self._normalize_angle(element.get("rotation", 0))
         box_width = max(0.1, float(element["width"]))
         box_height = max(0.1, float(element["height"]))
@@ -9017,19 +9192,25 @@ class LabelDesigner(tk.Tk):
         element["x"] = round(center[0] - new_width / 2, 2)
         element["y"] = round(center[1] - new_height / 2, 2)
 
-    def _transform_targets(self):
-        """Вибрані зображення, які можна повертати (усі, якщо вибрано кілька)."""
-        images = [element for element in self._selected_elements() if element.get("type") == "image"]
-        if not images:
-            self.status_var.set("Спочатку виберіть зображення, QR-код або штрихкод")
+    def _element_center_mm(self, element):
+        width, height = self._element_size_mm(element)
+        return float(element["x"]) + width / 2, float(element["y"]) + height / 2
+
+    def _transform_targets(self, images_only=False):
+        """Вибрані елементи, які можна повертати (усі, якщо вибрано кілька)."""
+        chosen = [element for element in self._selected_elements()
+                  if not images_only or element.get("type") == "image"]
+        if not chosen:
+            self.status_var.set("Спочатку виберіть зображення, QR-код або штрихкод" if images_only
+                                else "Спочатку виберіть текст або зображення")
             return []
-        unlocked = [element for element in images if not element.get("locked")]
+        unlocked = [element for element in chosen if not element.get("locked")]
         if not unlocked:
             self.status_var.set("Елемент заблоковано — спочатку розблокуйте його")
         return unlocked
 
     def _selected_image_for_transform(self):
-        targets = self._transform_targets()
+        targets = self._transform_targets(images_only=True)
         primary = self._element()
         return primary if primary in targets else (targets[0] if targets else None)
 
@@ -9049,7 +9230,7 @@ class LabelDesigner(tk.Tk):
         return "break" if event else None
 
     def _wheel_rotate(self, event, direction, big=False):
-        """Коліщатко над вибраним фото повертає його на 1° (Shift — на 15°).
+        """Коліщатко над вибраним елементом повертає його на 1° (Shift — на 15°).
 
         Повороти поспіль — це одна дія в історії, і рамка рахується від початкового стану,
         тож картинка не «пливе» й не змінює розмір від багатьох дрібних кроків.
@@ -9058,7 +9239,7 @@ class LabelDesigner(tk.Tk):
             return False
         targets = [
             element for element in self._selected_elements()
-            if element.get("type") == "image" and not element.get("locked") and element.get("visible", True)
+            if not element.get("locked") and element.get("visible", True)
         ]
         if not targets:
             return False
@@ -9087,7 +9268,7 @@ class LabelDesigner(tk.Tk):
             not state or state["ids"] != ids or state["doc"] is not self.doc or now - state["time"] > 1.5
             or any(
                 state["last"].get(element["id"])
-                != (element["x"], element["y"], element["width"], element["height"], element.get("rotation"))
+                != (element["x"], element["y"], element.get("width"), element.get("height"), element.get("rotation"))
                 for element in targets
             )
         )
@@ -9098,13 +9279,7 @@ class LabelDesigner(tk.Tk):
                 "doc": self.doc,
                 "delta": 0.0,
                 "base": {element["id"]: copy.deepcopy(element) for element in targets},
-                "centers": {
-                    element["id"]: (
-                        float(element["x"]) + float(element["width"]) / 2,
-                        float(element["y"]) + float(element["height"]) / 2,
-                    )
-                    for element in targets
-                },
+                "centers": {element["id"]: self._element_center_mm(element) for element in targets},
             }
         state["time"] = now
         state["delta"] += direction * (15.0 if big else 1.0)
@@ -9122,7 +9297,7 @@ class LabelDesigner(tk.Tk):
             self._set_image_rotation(element, angle, center=state["centers"][element["id"]])
             angle = element["rotation"]
         state["last"] = {
-            element["id"]: (element["x"], element["y"], element["width"], element["height"], element.get("rotation"))
+            element["id"]: (element["x"], element["y"], element.get("width"), element.get("height"), element.get("rotation"))
             for element in targets
         }
         self.wheel_rotate_state = state
@@ -9132,7 +9307,7 @@ class LabelDesigner(tk.Tk):
         return True
 
     def _flip_selected(self, axis):
-        targets = self._transform_targets()
+        targets = self._transform_targets(images_only=True)
         if not targets:
             return
         self._record_history()
@@ -9154,19 +9329,19 @@ class LabelDesigner(tk.Tk):
         self._record_history()
         for element in targets:
             self._set_image_rotation(element, 0)
-            element["flip_h"] = False
-            element["flip_v"] = False
+            if element.get("type") == "image":
+                element["flip_h"] = False
+                element["flip_v"] = False
         self._render_all()
         self._load_properties()
         self.status_var.set("Поворот і віддзеркалення скинуто")
 
     def _start_rotate_drag(self, event):
         element = self._element()
-        if not element or element.get("type") != "image" or element.get("locked"):
+        if not element or element.get("locked"):
             return
         self._record_history()
-        center_x = float(element["x"]) + float(element["width"]) / 2
-        center_y = float(element["y"]) + float(element["height"]) / 2
+        center_x, center_y = self._element_center_mm(element)
         pointer = math.degrees(
             math.atan2(event.y - center_y * PX_PER_MM, event.x - center_x * PX_PER_MM)
         )
@@ -10255,7 +10430,9 @@ if ($queue) {{
                         "{" + str(column) + "}",
                         "" if replacement is None else str(replacement),
                     )
+                old_size = self._element_size_mm(element)
                 element["text"] = value
+                self._keep_text_anchor(element, old_size)
             elif element.get("source_kind") in ("qr", "code128"):
                 value = str(element.get("code_value", ""))
                 for column, replacement in row.items():
@@ -10345,6 +10522,12 @@ if ($queue) {{
         layout = copy.deepcopy(layout)
         folder = self.data_dir / "print_cache"
         for element in layout.get("elements", []):
+            if element.get("type") == "text":
+                # Звичайний текст друкується, як і раніше, від x/y. Для вирівняного чи поверненого
+                # принтеру потрібні ще центр рамки та розмір тексту до повороту (мм).
+                if self._text_align(element) != "left" or self._has_transform(element):
+                    element["print_box"] = [*self._element_center_mm(element), *self._text_size_mm(element)]
+                continue
             if element.get("type") != "image" or not element.get("visible", True):
                 continue
             adjust = self._element_adjustments(element)
@@ -10821,9 +11004,36 @@ $handler = {
                 # Рядки малюємо окремо, щоб перенос у тексті друкувався так само, як на екрані.
                 $lineHeight = $font.GetHeight($e.Graphics)
                 $lines = ([string]$item.text) -split "`r`n|`n|`r"
-                for ($line = 0; $line -lt $lines.Length; $line++) {
-                    $e.Graphics.DrawString($lines[$line], $font, $brush, [single]$item.x,
-                                           [single]([double]$item.y + $line * $lineHeight))
+                if ($item.print_box) {
+                    # Вирівняний або повернений текст: малюємо навколо центру його рамки.
+                    $boxWidth = [double]$item.print_box[2]
+                    $boxHeight = [double]$item.print_box[3]
+                    $format = New-Object System.Drawing.StringFormat([System.Drawing.StringFormat]::GenericTypographic)
+                    $state = $e.Graphics.Save()
+                    try {
+                        $lineX = -$boxWidth / 2
+                        if ($item.align -eq 'center') {
+                            $format.Alignment = [System.Drawing.StringAlignment]::Center
+                            $lineX = 0
+                        } elseif ($item.align -eq 'right') {
+                            $format.Alignment = [System.Drawing.StringAlignment]::Far
+                            $lineX = $boxWidth / 2
+                        }
+                        $e.Graphics.TranslateTransform([single]$item.print_box[0], [single]$item.print_box[1])
+                        if ($item.rotation) { $e.Graphics.RotateTransform([single]$item.rotation) }
+                        for ($line = 0; $line -lt $lines.Length; $line++) {
+                            $e.Graphics.DrawString($lines[$line], $font, $brush, [single]$lineX,
+                                                   [single](-$boxHeight / 2 + $line * $lineHeight), $format)
+                        }
+                    } finally {
+                        $e.Graphics.Restore($state)
+                        $format.Dispose()
+                    }
+                } else {
+                    for ($line = 0; $line -lt $lines.Length; $line++) {
+                        $e.Graphics.DrawString($lines[$line], $font, $brush, [single]$item.x,
+                                               [single]([double]$item.y + $line * $lineHeight))
+                    }
                 }
             } finally { $font.Dispose() }
         } elseif ($item.type -eq 'image') {
