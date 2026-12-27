@@ -66,6 +66,8 @@ GUIDE_STEPS_DEFAULT = 2
 PRINT_HISTORY_DEFAULT = 10
 PRINT_HISTORY_MAX = 50
 COPIES_MAX = 99
+OFFSET_MAX_MM = 10.0
+TEST_FRAME_MM = 3.0
 QUICK_COPIES = (1, 2, 3, 5, 10, 20)
 # «Великий тираж»: якщо наліпок за один друк більше за поріг — перепитати.
 BIG_RUN_DEFAULT = 5
@@ -2643,6 +2645,8 @@ class LabelDesigner(tk.Tk):
         self._auto_fit_size = None
         self._auto_fit_job = None
         self.warn_outside = True
+        self.print_exact = False
+        self.print_offsets = {}  # принтер → [зсув X, зсув Y] у міліметрах
         self.app_exe = running_exe()
         self.available_build = None
         self.update_build = APP_BUILD
@@ -4052,6 +4056,7 @@ class LabelDesigner(tk.Tk):
                          command=self._repeat_last_print)
         menu.add_command(label="Друк кількох вкладок…", command=self._print_tabs_dialog)
         menu.add_command(label="Серійний друк із CSV…", command=self._batch_print_csv)
+        menu.add_command(label="Тестова наліпка (калібрування)", command=self._print_test_label)
         menu.add_separator()
         menu.add_radiobutton(label="Кількість — наперед, у полі «×»", value="fixed",
                              variable=self.ask_copies_var, command=self._copies_mode_changed)
@@ -5458,6 +5463,8 @@ class LabelDesigner(tk.Tk):
                          hint="Перед друком перевіряє, чи все вміщається. Якщо щось\n"
                               "вилазить за край — спитає, бо принтер це обріже.")
 
+        self._build_calibration(body, window, scroller)
+
         copies_box = ttk.LabelFrame(body, text="Кількість наліпок", padding=12)
         copies_box.pack(fill="x", pady=(12, 0))
         ttk.Label(copies_box, text="Коли задавати кількість").pack(anchor="w")
@@ -5670,6 +5677,200 @@ class LabelDesigner(tk.Tk):
     def _warn_outside_changed(self):
         self.warn_outside = bool(self.warn_outside_var.get())
         self._save_size_presets()
+
+    # ---- Калібрування принтера: зсув друку, тестова наліпка, щільність ------------------------
+
+    def _set_print_offset(self, printer, x, y):
+        """Запам'ятати зсув для принтера; 0 і 0 — запис не потрібен."""
+        x, y = float(x), float(y)
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("Зсув має бути числом")
+        pair = [round(max(-OFFSET_MAX_MM, min(OFFSET_MAX_MM, value)), 2) + 0.0 for value in (x, y)]
+        if any(pair):
+            self.print_offsets[str(printer)] = pair
+        else:
+            self.print_offsets.pop(str(printer), None)
+
+    def _with_print_offset(self, layout, printer):
+        """Дописати в макет зсув цього принтера — його застосовує вже сам скрипт друку."""
+        layout["offset_x_mm"], layout["offset_y_mm"] = self.print_offsets.get(printer, (0.0, 0.0))
+        return layout
+
+    def _print_exact_changed(self):
+        self.print_exact = bool(self.print_exact_var.get())
+        self._save_size_presets()
+
+    def _build_calibration(self, body, window, scroller):
+        box = ttk.LabelFrame(body, text="Калібрування принтера", padding=12)
+        box.pack(fill="x", pady=(12, 0))
+        name = ttk.Label(box, style="Strong.TLabel")
+        name.pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(8, 0))
+        x_var, y_var = tk.StringVar(), tk.StringVar()
+        state = {"loading": False}
+
+        def scroll(event):
+            # Коліщатко гортає вікно, а не змінює зсув непомітно для людини.
+            step = 1 if getattr(event, "num", None) == 5 or getattr(event, "delta", 0) < 0 else -1
+            if scroller.yview() != (0.0, 1.0):
+                scroller.yview_scroll(step, "units")
+            return "break"
+
+        for text, variable, tip in (
+            ("Зсув X, мм", x_var, "Плюс — друк правіше, мінус — лівіше"),
+            ("Y, мм", y_var, "Плюс — друк нижче, мінус — вище"),
+        ):
+            ttk.Label(row, text=text).pack(side="left", padx=(0, 6))
+            spin = ttk.Spinbox(row, from_=-OFFSET_MAX_MM, to=OFFSET_MAX_MM, increment=0.1, format="%.1f",
+                               textvariable=variable, width=6)
+            spin.pack(side="left", padx=(0, 12))
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                spin.bind(sequence, scroll)
+            ToolTip(spin, tip)
+
+        def load(*_args):
+            printer = self.printer_var.get().strip()
+            x, y = self.print_offsets.get(printer, (0.0, 0.0))
+            state["loading"] = True
+            try:
+                name.configure(text=printer or "Принтер не вибрано")
+                x_var.set(f"{x:g}")
+                y_var.set(f"{y:g}")
+            except tk.TclError:
+                pass
+            finally:
+                state["loading"] = False
+
+        def changed(*_args):
+            if state["loading"]:
+                return
+            try:
+                x, y = (float(variable.get().strip().replace(",", ".")) for variable in (x_var, y_var))
+                self._set_print_offset(self.printer_var.get().strip(), x, y)
+            except ValueError:
+                return  # число ще набирають
+            self._save_size_presets()
+
+        def reset():
+            self._set_print_offset(self.printer_var.get().strip(), 0, 0)
+            self._save_size_presets()
+            load()
+
+        x_var.trace_add("write", changed)
+        y_var.trace_add("write", changed)
+        ttk.Button(row, text="Скинути", command=reset, style="Tool.TButton").pack(side="right")
+        printer_trace = self.printer_var.trace_add("write", load)
+
+        def closed(event):
+            if event.widget is box:
+                try:
+                    self.printer_var.trace_remove("write", printer_trace)
+                except (tk.TclError, ValueError):
+                    pass
+
+        box.bind("<Destroy>", closed)
+        load()
+        buttons = ttk.Frame(box)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Надрукувати тестову", style="AccentSmall.TButton",
+                   command=lambda: self._print_test_label(window)).pack(side="left")
+        ttk.Button(buttons, text="Щільність у драйвері…", style="Tool.TButton",
+                   command=lambda: self._open_driver_preferences(window)).pack(side="left", padx=(8, 0))
+        ttk.Label(box, text=f"Рамка на тестовій має бути рівно за {mm_text(TEST_FRAME_MM)} мм від країв,\n"
+                            "одна риска — 1 мм. Якщо зліва вийшло 3,5 мм — поставте\n"
+                            "X −0,5; якщо згори 2 мм — поставте Y 1. У кожного\n"
+                            "принтера свій зсув.",
+                  style="Hint.TLabel", justify="left").pack(anchor="w", pady=(8, 0))
+        ttk.Separator(box, orient="horizontal").pack(fill="x", pady=10)
+        self._switch_row(box, "Друкувати лівий текст точно як на екрані", self.print_exact_var,
+                         self._print_exact_changed,
+                         hint="Windows додає перед текстом невеликий відступ (близько\n"
+                              "0,8 мм при кеглі 12). Увімкніть, щоб його прибрати.\n"
+                              "Уже готові наліпки надрукуються трохи лівіше.")
+
+    def _test_label_layout(self):
+        """Тестова наліпка поточного розміру: рамка, міліметрові риски й центр."""
+        width_mm, height_mm = LABEL_WIDTH_MM, LABEL_HEIGHT_MM
+        dots = PRINTER_DOTS_PER_MM
+        width, height = round(width_mm * dots), round(height_mm * dots)
+        image = Image.new("L", (width, height), 255)
+        draw = ImageDraw.Draw(image)
+        frame = round(min(TEST_FRAME_MM, width_mm / 4, height_mm / 4) * dots)
+        draw.rectangle((frame, frame, width - 1 - frame, height - 1 - frame), outline=0, width=2)
+        center_x, center_y = width // 2, height // 2
+        # Від краю до рамки — лінія з рискою на кожному міліметрі.
+        for index in range(0, frame // dots + 1):
+            offset, half = index * dots, dots // 2
+            for x in (offset, width - 1 - offset):
+                draw.line((x, center_y - half, x, center_y + half), fill=0)
+            for y in (offset, height - 1 - offset):
+                draw.line((center_x - half, y, center_x + half, y), fill=0)
+        for first, second in (((0, center_y), (frame, center_y)), ((width - 1 - frame, center_y), (width, center_y)),
+                              ((center_x, 0), (center_x, frame)), ((center_x, height - 1 - frame), (center_x, height))):
+            draw.line((*first, *second), fill=0)
+        arm = 2 * dots
+        draw.line((center_x - arm, center_y, center_x + arm, center_y), fill=0, width=2)
+        draw.line((center_x, center_y - arm, center_x, center_y + arm), fill=0, width=2)
+        x, y = self.print_offsets.get(self.printer_var.get().strip(), (0.0, 0.0))
+        note = f"X {x:g}  Y {y:g}"
+        room = width - 2 * frame - 2 * dots
+        size = min(3 * dots, max(8, (height - 2 * frame) // 5))
+        while size > 8 and draw.textlength(note, font=self._thumb_font("Tahoma", size)) > room:
+            size -= 1
+        draw.text((frame + dots, frame + dots // 2), note, fill=0, font=self._thumb_font("Tahoma", size))
+        image = image.point(lambda value: 0 if value < 128 else 255)
+        path = self.data_dir / "test_label.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(path)
+        return {
+            "label_width_mm": width_mm, "label_height_mm": height_mm,
+            "elements": [{"id": "test", "type": "image", "x": 0.0, "y": 0.0, "width": width_mm,
+                          "height": height_mm, "path": str(path), "preserve_aspect": False, "visible": True}],
+        }
+
+    def _print_test_label(self, parent=None):
+        """Одна тестова наліпка. Не потрапляє в історію і не замінює «останній друк»."""
+        if not self._printer_ready("Тестова наліпка", parent=parent):
+            return
+        try:
+            layout = self._test_label_layout()
+        except Exception as exc:
+            messagebox.showerror("Тестова наліпка", f"Не вдалося підготувати:\n{exc}", parent=parent or self)
+            return
+        printer = self.printer_var.get().strip()
+        mode, ip = self.connection_var.get(), self.network_ip_var.get().strip()
+        self.printing_active = True
+        self.print_button.configure(state="disabled")
+        self._refresh_repeat_widgets()
+        self.status_var.set("Друкується тестова наліпка…")
+
+        def worker():
+            ok, message = self._print_worker(layout, printer, 1, mode, ip, notify=False)
+            self.after(0, self._test_label_done, ok, message)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _test_label_done(self, ok, message):
+        self.printing_active = False
+        self.print_button.configure(state="normal" if self.connection_ok else "disabled")
+        self._refresh_repeat_widgets()
+        self.status_var.set("Тестову наліпку надруковано — виміряйте відступи рамки" if ok else message)
+        if not ok:
+            messagebox.showerror("Помилка друку", message)
+        self._schedule_connection_check()
+
+    def _open_driver_preferences(self, parent=None):
+        """Щільність і швидкість живуть у драйвері — відкриваємо його власне вікно."""
+        printer = self.printer_var.get().strip()
+        if not printer:
+            messagebox.showwarning("Щільність друку", "Виберіть принтер", parent=parent or self)
+            return
+        try:
+            subprocess.Popen(["rundll32.exe", "printui.dll,PrintUIEntry", "/e", "/n", printer])
+            self.status_var.set("Відкрито налаштування драйвера: шукайте Darkness / Density / Щільність")
+        except OSError as exc:
+            messagebox.showerror("Щільність друку", f"Не вдалося відкрити драйвер:\n{exc}", parent=parent or self)
 
     def _guides_changed(self):
         self.guides_vertical = bool(self.guides_v_var.get())
@@ -6125,6 +6326,7 @@ class LabelDesigner(tk.Tk):
         self.rulers_var = tk.BooleanVar(value=self.show_rulers)
         self.auto_fit_var = tk.BooleanVar(value=self.auto_fit)
         self.warn_outside_var = tk.BooleanVar(value=self.warn_outside)
+        self.print_exact_var = tk.BooleanVar(value=self.print_exact)
         self.history_on_var = tk.BooleanVar(value=self.history_enabled)
         self.history_limit_var = tk.IntVar(value=self.history_limit)
         self.update_auto_var = tk.BooleanVar(value=self.update_auto_check)
@@ -9532,9 +9734,17 @@ class LabelDesigner(tk.Tk):
                                ("snap_guides", "snap_guides"),
                                ("rulers", "show_rulers"),
                                ("auto_fit", "auto_fit"),
-                               ("warn_outside", "warn_outside")):
+                               ("warn_outside", "warn_outside"),
+                               ("print_exact", "print_exact")):
             if isinstance(data.get(key), bool):
                 setattr(self, attribute, data[key])
+        offsets = data.get("print_offsets")
+        if isinstance(offsets, dict):
+            for printer, pair in offsets.items():
+                try:
+                    self._set_print_offset(printer, pair[0], pair[1])
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
         try:
             self.history_limit = max(1, min(PRINT_HISTORY_MAX, int(data["history_limit"])))
         except (KeyError, TypeError, ValueError):
@@ -9575,6 +9785,8 @@ class LabelDesigner(tk.Tk):
             "rulers": bool(getattr(self, "show_rulers", False)),
             "auto_fit": bool(getattr(self, "auto_fit", False)),
             "warn_outside": bool(getattr(self, "warn_outside", True)),
+            "print_exact": bool(getattr(self, "print_exact", False)),
+            "print_offsets": dict(getattr(self, "print_offsets", {})),
             "guide_steps": int(getattr(self, "guide_steps", GUIDE_STEPS_DEFAULT)),
         }
         try:
@@ -10523,9 +10735,10 @@ if ($queue) {{
         folder = self.data_dir / "print_cache"
         for element in layout.get("elements", []):
             if element.get("type") == "text":
-                # Звичайний текст друкується, як і раніше, від x/y. Для вирівняного чи поверненого
-                # принтеру потрібні ще центр рамки та розмір тексту до повороту (мм).
-                if self._text_align(element) != "left" or self._has_transform(element):
+                # Звичайний текст друкується, як і раніше, від x/y (з відступом Windows), якщо не
+                # ввімкнено «точно як на екрані». Для вирівняного чи поверненого принтеру потрібні ще центр рамки та розмір тексту до повороту (мм).
+                if (self.print_exact or self._text_align(element) != "left"
+                        or self._has_transform(element)):
                     element["print_box"] = [*self._element_center_mm(element), *self._text_size_mm(element)]
                 continue
             if element.get("type") != "image" or not element.get("visible", True):
@@ -10956,6 +11169,7 @@ if ($queue) {{
             layout["elements"] = [
                 element for element in layout.get("elements", []) if element.get("visible", True)
             ]
+            self._with_print_offset(layout, printer)
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".json", encoding="utf-8", delete=False
             ) as temp:
@@ -10996,6 +11210,10 @@ $handler = {
     $e.Graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
     $e.Graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    # Калібрування: зсув усієї наліпки для цього принтера.
+    if ($layout.offset_x_mm -or $layout.offset_y_mm) {
+        $e.Graphics.TranslateTransform([single]$layout.offset_x_mm, [single]$layout.offset_y_mm)
+    }
     foreach ($item in $layout.elements) {
         if ($item.type -eq 'text') {
             $style = if ([bool]$item.bold) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
